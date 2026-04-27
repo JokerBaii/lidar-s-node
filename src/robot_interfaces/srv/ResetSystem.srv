@@ -1,0 +1,4 @@
+bool clear_cache
+---
+bool success
+string message

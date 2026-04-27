@@ -1,0 +1,4 @@
+bool save_before_stop
+---
+bool success
+string message

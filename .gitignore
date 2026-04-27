@@ -1,0 +1,67 @@
+# ROS 2 / colcon build outputs
+build/
+install/
+log/
+
+# ROS bag recordings and runtime data
+bags/
+*.bag
+*.bag.active
+*.db3
+*.mcap
+
+# Generated point clouds, meshes, and exported maps
+data/pcd/*
+data/ply/*
+data/mesh/*
+*.pcd
+*.ply
+*.stl
+*.obj
+*.glb
+*.gltf
+
+# Keep optional placeholder files if needed
+!data/pcd/.gitkeep
+!data/ply/.gitkeep
+!data/mesh/.gitkeep
+
+# Python cache
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# C/C++ build artifacts
+*.o
+*.so
+*.a
+*.la
+*.lo
+*.d
+*.gcno
+*.gcda
+*.gcov
+
+# CMake generated files
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+Makefile
+CTestTestfile.cmake
+install_manifest.txt
+compile_commands.json
+
+# Editor and OS files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# Local environment files
+.env
+.env.*
+*.local
