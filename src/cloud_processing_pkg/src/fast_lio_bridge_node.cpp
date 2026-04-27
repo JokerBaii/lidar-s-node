@@ -1,5 +1,7 @@
 #include "cloud_processing_pkg/fast_lio_bridge_node.hpp"
 
+#include <functional>
+#include <memory>
 #include <utility>
 
 namespace cloud_processing_pkg

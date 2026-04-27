@@ -203,10 +203,7 @@ ros2 launch cloud_processing_pkg cloud_processing.launch.py launch_fastlio:=true
 启动 Livox Driver、FAST-LIO2 和桥接节点：
 
 ```bash
-ros2 launch cloud_processing_pkg cloud_processing.launch.py \
-  launch_livox:=true \
-  launch_fastlio:=true \
-  fastlio_config_file:=mid360.yaml
+ros2 launch mapping_bringup mid360_mapping.launch.py
 ```
 
 如果要切换 FAST-LIO2 配置目录或配置文件：
@@ -217,6 +214,18 @@ ros2 launch cloud_processing_pkg cloud_processing.launch.py \
   fastlio_config_path:=/path/to/fast_lio/config \
   fastlio_config_file:=velodyne.yaml
 ```
+
+MID360 默认使用：
+
+- Livox Driver 配置：`src/third_party/livox_ros_driver2/config/MID360_config.json`
+- FAST-LIO2 配置：`src/third_party/FAST_LIO_ROS2/config/mid360.yaml`
+- Livox 输出话题：`/livox/lidar`、`/livox/imu`
+- FAST-LIO2 输出话题：`/cloud_registered`
+
+上机前需要根据你的网卡和雷达实际地址修改 `MID360_config.json`：
+
+- `host_net_info.*_ip`：Ubuntu 主机接 MID360 的网卡 IP
+- `lidar_configs[0].ip`：MID360 的雷达 IP
 
 桥接节点可执行文件：
 

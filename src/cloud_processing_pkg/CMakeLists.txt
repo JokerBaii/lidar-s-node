@@ -11,10 +11,18 @@ find_package(rclcpp REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(robot_interfaces REQUIRED)
 
-include_directories(include)
-
 add_executable(fast_lio_bridge_node
   src/fast_lio_bridge_node.cpp
+)
+set_target_properties(fast_lio_bridge_node PROPERTIES
+  CXX_STANDARD 17
+  CXX_STANDARD_REQUIRED ON
+  CXX_EXTENSIONS OFF
+)
+
+target_include_directories(fast_lio_bridge_node PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>
 )
 
 ament_target_dependencies(fast_lio_bridge_node
@@ -25,8 +33,16 @@ ament_target_dependencies(fast_lio_bridge_node
 
 install(
   TARGETS fast_lio_bridge_node
+  EXPORT export_${PROJECT_NAME}
   DESTINATION lib/${PROJECT_NAME}
 )
+
+install(
+  DIRECTORY include/
+  DESTINATION include
+)
+
+ament_export_include_directories(include)
 
 if(BUILD_TESTING)
   find_package(ament_lint_auto REQUIRED)

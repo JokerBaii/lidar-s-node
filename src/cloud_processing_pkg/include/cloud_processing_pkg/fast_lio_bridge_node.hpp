@@ -1,6 +1,7 @@
 #ifndef CLOUD_PROCESSING_PKG__FAST_LIO_BRIDGE_NODE_HPP_
 #define CLOUD_PROCESSING_PKG__FAST_LIO_BRIDGE_NODE_HPP_
 
+#include <cstdint>
 #include <memory>
 #include <string>
 

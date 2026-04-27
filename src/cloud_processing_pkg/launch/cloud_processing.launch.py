@@ -17,14 +17,30 @@ def _launch_setup(context, *args, **kwargs):
     actions = []
 
     if launch_livox in ("true", "1", "yes"):
-        livox_package = LaunchConfiguration("livox_package").perform(context)
-        livox_launch_file = LaunchConfiguration("livox_launch_file").perform(context)
+        livox_config_path = LaunchConfiguration("livox_config_path").perform(context)
+        livox_config_file = LaunchConfiguration("livox_config_file").perform(context)
+        if not livox_config_path:
+            livox_config_path = str(Path(get_package_share_directory("livox_ros_driver2")) / "config")
+        livox_user_config_path = str(Path(livox_config_path) / livox_config_file)
 
-        livox_share = Path(get_package_share_directory(livox_package))
-        livox_launch_path = livox_share / "launch" / livox_launch_file
         actions.append(
-            IncludeLaunchDescription(
-                PythonLaunchDescriptionSource(str(livox_launch_path)),
+            Node(
+                package="livox_ros_driver2",
+                executable="livox_ros_driver2_node",
+                name="livox_lidar_publisher",
+                output="screen",
+                parameters=[
+                    {"xfer_format": 1},
+                    {"multi_topic": 0},
+                    {"data_src": 0},
+                    {"publish_freq": float(LaunchConfiguration("livox_publish_freq").perform(context))},
+                    {"output_data_type": 0},
+                    {"frame_id": LaunchConfiguration("livox_frame_id").perform(context)},
+                    {"lvx_file_path": LaunchConfiguration("livox_lvx_file_path").perform(context)},
+                    {"user_config_path": livox_user_config_path},
+                    {"cmdline_input_bd_code": LaunchConfiguration("livox_broadcast_code").perform(context)},
+                    {"use_sim_time": use_sim_time.lower() in ("true", "1", "yes")},
+                ],
             )
         )
 
@@ -91,17 +107,37 @@ def generate_launch_description():
             DeclareLaunchArgument(
                 "launch_livox",
                 default_value="false",
-                description="When true, include Livox ROS Driver 2 launch file before FAST-LIO2.",
+                description="When true, start Livox ROS Driver 2 before FAST-LIO2.",
             ),
             DeclareLaunchArgument(
-                "livox_package",
-                default_value="livox_ros_driver2",
-                description="Livox ROS Driver 2 package name.",
+                "livox_config_path",
+                default_value="",
+                description="Directory containing the Livox MID360 json config.",
             ),
             DeclareLaunchArgument(
-                "livox_launch_file",
-                default_value="msg_MID360_launch.py",
-                description="Launch file inside the Livox driver package launch directory.",
+                "livox_config_file",
+                default_value="MID360_config.json",
+                description="Livox MID360 json config file name.",
+            ),
+            DeclareLaunchArgument(
+                "livox_publish_freq",
+                default_value="10.0",
+                description="Livox point cloud publish frequency.",
+            ),
+            DeclareLaunchArgument(
+                "livox_frame_id",
+                default_value="livox_frame",
+                description="Frame id used by Livox ROS Driver 2.",
+            ),
+            DeclareLaunchArgument(
+                "livox_lvx_file_path",
+                default_value="/home/livox/livox_test.lvx",
+                description="LVX file path used only when the driver reads lvx files.",
+            ),
+            DeclareLaunchArgument(
+                "livox_broadcast_code",
+                default_value="livox0000000001",
+                description="MID360 broadcast code used by Livox ROS Driver 2.",
             ),
             DeclareLaunchArgument(
                 "fastlio_package",
