@@ -1,6 +1,5 @@
 #include "cloud_processing_pkg/fast_lio_bridge_node.hpp"
 
-#include <functional>
 #include <memory>
 #include <utility>
 
@@ -40,7 +39,9 @@ FastLioBridgeNode::FastLioBridgeNode(const rclcpp::NodeOptions & options)
   cloud_sub_ = create_subscription<sensor_msgs::msg::PointCloud2>(
     input_cloud_topic,
     qos,
-    std::bind(&FastLioBridgeNode::cloudCallback, this, std::placeholders::_1));
+    [this](sensor_msgs::msg::PointCloud2::ConstSharedPtr msg) {
+      cloudCallback(std::move(msg));
+    });
 
   RCLCPP_INFO(
     get_logger(),
