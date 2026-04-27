@@ -10,6 +10,9 @@ find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(robot_interfaces REQUIRED)
+find_package(tf2 REQUIRED)
+find_package(tf2_ros REQUIRED)
+find_package(tf2_sensor_msgs REQUIRED)
 
 add_executable(fast_lio_bridge_node
   src/fast_lio_bridge_node.cpp
@@ -29,6 +32,9 @@ ament_target_dependencies(fast_lio_bridge_node
   rclcpp
   sensor_msgs
   robot_interfaces
+  tf2
+  tf2_ros
+  tf2_sensor_msgs
 )
 
 install(
@@ -43,6 +49,14 @@ install(
 )
 
 ament_export_include_directories(include)
+ament_export_dependencies(
+  rclcpp
+  sensor_msgs
+  robot_interfaces
+  tf2
+  tf2_ros
+  tf2_sensor_msgs
+)
 
 if(BUILD_TESTING)
   find_package(ament_lint_auto REQUIRED)
