@@ -1,6 +1,6 @@
 # multi_sensor_mapping_ws
 
-三机分布式多传感器建模系统。项目基于 ROS 2 工作空间组织，用于接入深度摄像头和激光雷达，对点云进行滤波、坐标对齐、融合，并通过通信桥发送到建模/可视化端。
+三机分布式多传感器建模系统。项目基于 ROS 2 工作空间组织，用于接入深度摄像头和激光雷达。雷达侧建图和点云预处理交给 FAST-LIO2，本工程负责接入 FAST-LIO2 输出、统一话题、融合扩展、系统控制，并通过通信桥发送到建模/可视化端。
 
 当前仓库已经完成多包结构、接口包、配置目录和 launch 目录的搭建；多数节点源码、参数文件和 launch 文件仍处于占位阶段，适合作为后续实现的工程骨架。
 
@@ -13,8 +13,9 @@ Fedora 传感器端
         |
         | depth image / camera cloud
         v
-Ubuntu 主控与点云处理端
-  lidar_pkg
+Ubuntu 主控与 FAST-LIO2 建图端
+  livox_ros_driver2
+  fast_lio
   cloud_processing_pkg
   cloud_fusion_pkg
   system_manager_pkg
@@ -30,7 +31,7 @@ Windows 建模与可视化端
 三台机器的职责：
 
 - Fedora：深度摄像头采集，将深度图或相机点云发布到 ROS 2 网络。
-- Ubuntu：接入雷达数据，完成点云滤波、降采样、外参对齐、点云融合和系统状态管理。
+- Ubuntu：接入雷达/IMU 数据，运行 FAST-LIO2，转发注册点云，并完成融合扩展和系统状态管理。
 - Windows：接收融合点云或关键帧数据，进行建模、可视化和模型导出。
 
 ## 目录结构
@@ -42,13 +43,13 @@ multi_sensor_mapping_ws/
 ├── src/
 │   ├── robot_interfaces/        # 自定义 msg/srv/action
 │   ├── depth_camera_pkg/        # 深度摄像头采集与深度图转点云
-│   ├── lidar_pkg/               # 激光雷达驱动/点云输入
-│   ├── cloud_processing_pkg/    # 点云滤波、离群点去除、体素降采样
+│   ├── cloud_processing_pkg/    # FAST-LIO2 输出桥接
 │   ├── cloud_fusion_pkg/        # 多源点云同步、TF 对齐与融合
 │   ├── model_bridge_pkg/        # 点云序列化、TCP/WebSocket 通信桥
 │   ├── system_manager_pkg/      # 建图流程、状态和服务控制
 │   ├── sensor_bringup/          # 传感器端启动入口
-│   └── mapping_bringup/         # 总启动入口和多机启动配置
+│   ├── mapping_bringup/         # 总启动入口和多机启动配置
+│   └── third_party/             # FAST-LIO2 和 Livox ROS Driver 2
 ├── build/                       # colcon 构建产物
 ├── install/                     # colcon 安装产物
 └── log/                         # colcon 日志
@@ -62,13 +63,14 @@ multi_sensor_mapping_ws/
 | --- | --- |
 | `robot_interfaces` | 定义系统内部通信接口，包括关键帧、模型点云、系统状态、建图服务和建模 action。 |
 | `depth_camera_pkg` | 计划负责深度摄像头数据采集、深度图发布、深度图转点云。 |
-| `lidar_pkg` | 计划负责激光雷达数据接入和雷达坐标系 TF。 |
-| `cloud_processing_pkg` | 计划负责点云预处理，包括直通滤波、体素降采样、离群点滤波，以及相机/雷达点云过滤节点。 |
+| `cloud_processing_pkg` | 接入 FAST-LIO2 输出点云，将 `/cloud_registered` 转发为项目内部统一话题 `/fusion/cloud` 和 `/model/cloud`。 |
 | `cloud_fusion_pkg` | 计划负责多传感器点云时间同步、外参变换、坐标统一和融合输出。 |
 | `model_bridge_pkg` | 计划负责将融合点云或关键帧序列化，并通过 TCP/WebSocket 发送到建模端。 |
 | `system_manager_pkg` | 计划负责开始建图、停止建图、保存地图、重置系统、状态发布等流程控制。 |
 | `sensor_bringup` | Fedora 传感器端启动包。 |
 | `mapping_bringup` | Ubuntu/Windows/单机调试等总启动入口。 |
+| `src/third_party/FAST_LIO_ROS2` | 第三方 FAST-LIO2 ROS 2 建图包，ROS 包名为 `fast_lio`。 |
+| `src/third_party/livox_ros_driver2` | 第三方 Livox ROS Driver 2，ROS 包名为 `livox_ros_driver2`。 |
 
 ## 自定义接口
 
@@ -168,6 +170,60 @@ ros2 interface show robot_interfaces/srv/StartMapping
 ros2 interface show robot_interfaces/action/BuildModel
 ```
 
+## FAST-LIO2 接入
+
+本项目不再自己实现雷达点云滤波、降采样和雷达里程计，FAST-LIO2 已作为第三方源码放入 `src/third_party/FAST_LIO_ROS2`，Livox ROS Driver 2 放入 `src/third_party/livox_ros_driver2`。
+
+默认约定：
+
+| 项目 | 默认值 |
+| --- | --- |
+| Livox Driver 包名 | `livox_ros_driver2` |
+| Livox Driver launch | `msg_MID360_launch.py` |
+| FAST-LIO2 包名 | `fast_lio` |
+| FAST-LIO2 launch | `mapping.launch.py` |
+| FAST-LIO2 默认配置 | `mid360.yaml` |
+| FAST-LIO2 注册点云输入 | `/cloud_registered` |
+| 项目内部融合点云输出 | `/fusion/cloud` |
+| 项目内部建模点云输出 | `/model/cloud` |
+| 桥接参数文件 | `src/cloud_processing_pkg/config/fastlio_bridge_params.yaml` |
+
+只启动桥接节点：
+
+```bash
+ros2 launch cloud_processing_pkg cloud_processing.launch.py
+```
+
+启动 FAST-LIO2 和桥接节点：
+
+```bash
+ros2 launch cloud_processing_pkg cloud_processing.launch.py launch_fastlio:=true
+```
+
+启动 Livox Driver、FAST-LIO2 和桥接节点：
+
+```bash
+ros2 launch cloud_processing_pkg cloud_processing.launch.py \
+  launch_livox:=true \
+  launch_fastlio:=true \
+  fastlio_config_file:=mid360.yaml
+```
+
+如果要切换 FAST-LIO2 配置目录或配置文件：
+
+```bash
+ros2 launch cloud_processing_pkg cloud_processing.launch.py \
+  launch_fastlio:=true \
+  fastlio_config_path:=/path/to/fast_lio/config \
+  fastlio_config_file:=velodyne.yaml
+```
+
+桥接节点可执行文件：
+
+```bash
+ros2 run cloud_processing_pkg fast_lio_bridge_node
+```
+
 ## 启动规划
 
 当前 `launch/` 文件仍为空文件，下面是预期启动入口：
@@ -176,7 +232,7 @@ ros2 interface show robot_interfaces/action/BuildModel
 # Fedora：启动深度摄像头采集
 ros2 launch mapping_bringup fedora_depth_camera.launch.py
 
-# Ubuntu：启动雷达、点云处理、融合、系统管理
+# Ubuntu：启动雷达/IMU、FAST-LIO2 桥接、融合扩展、系统管理
 ros2 launch mapping_bringup ubuntu_mapping.launch.py
 
 # Windows 或建模端：启动接收桥
@@ -186,7 +242,7 @@ ros2 launch mapping_bringup windows_receiver.launch.py
 ros2 launch mapping_bringup all_in_one.launch.py
 ```
 
-在 launch 文件补齐前，可以先用 `ros2 run` 按包内节点逐个调试。当前 CMakeLists 中尚未注册可执行节点，后续实现节点时需要添加 `add_executable()`、`ament_target_dependencies()` 和 `install(TARGETS ...)`。
+在总 launch 文件补齐前，可以通过 `cloud_processing_pkg` 的 launch 同时拉起 Livox Driver、FAST-LIO2 和桥接节点。`cloud_processing_pkg` 当前已经注册 `fast_lio_bridge_node`。
 
 ## 配置文件规划
 
@@ -196,9 +252,7 @@ ros2 launch mapping_bringup all_in_one.launch.py
 | --- | --- |
 | `src/depth_camera_pkg/config/camera_params.yaml` | 深度摄像头分辨率、帧率、内参、深度尺度、话题名。 |
 | `src/depth_camera_pkg/config/camera_tf.yaml` | `camera_link` 到其他坐标系的静态变换。 |
-| `src/lidar_pkg/config/lidar_params.yaml` | 雷达型号、扫描频率、点云话题、驱动参数。 |
-| `src/lidar_pkg/config/lidar_tf.yaml` | `lidar_link` 到机器人或地图坐标系的静态变换。 |
-| `src/cloud_processing_pkg/config/cloud_filter_params.yaml` | 直通滤波范围、体素大小、离群点滤波参数。 |
+| `src/cloud_processing_pkg/config/fastlio_bridge_params.yaml` | FAST-LIO2 输出话题和项目内部输出话题映射。 |
 | `src/cloud_fusion_pkg/config/extrinsic_params.yaml` | 相机、雷达与融合目标坐标系之间的外参。 |
 | `src/cloud_fusion_pkg/config/fusion_params.yaml` | 同步策略、时间容差、融合输出 frame、输出话题。 |
 | `src/model_bridge_pkg/config/bridge_params.yaml` | TCP/WebSocket 地址、端口、发送频率、序列化格式。 |
@@ -217,9 +271,8 @@ ros2 launch mapping_bringup all_in_one.launch.py
 | --- | --- |
 | 原始相机点云 | `/camera/cloud/raw` |
 | 过滤后相机点云 | `/camera/cloud/filtered` |
-| 原始雷达点云 | `/lidar/cloud/raw` |
-| 过滤后雷达点云 | `/lidar/cloud/filtered` |
-| 融合点云 | `/fusion/cloud` |
+| FAST-LIO2 注册点云 | `/cloud_registered` |
+| 项目内部融合点云 | `/fusion/cloud` |
 | 关键帧 | `/mapping/keyframe` |
 | 建模点云 | `/model/cloud` |
 | 系统状态 | `/system/state` |
@@ -232,10 +285,10 @@ ros2 launch mapping_bringup all_in_one.launch.py
 
 当前建议按下面顺序推进：
 
-1. 在 `cloud_processing_pkg` 中实现 `lidar_filter_node`，先完成雷达点云滤波和降采样。
-2. 在 `cloud_processing_pkg` 中实现 `camera_cloud_filter_node`，完成相机点云滤波。
+1. 接入外部 FAST-LIO2，确认 `/cloud_registered`、里程计和 TF 正常输出。
+2. 使用 `cloud_processing_pkg/fast_lio_bridge_node` 将 FAST-LIO2 点云转到 `/fusion/cloud` 和 `/model/cloud`。
 3. 补齐静态 TF，明确 `map`、`base_link`、`lidar_link`、`camera_link` 的关系。
-4. 在 `cloud_fusion_pkg` 中实现 `cloud_fusion_node`，完成点云同步、外参变换和融合发布。
+4. 如果后续仍需要深度相机参与融合，再在 `cloud_fusion_pkg` 中实现相机点云与 FAST-LIO2 地图坐标的融合。
 5. 在 `model_bridge_pkg` 中实现 `model_bridge_node`，完成融合点云发送到建模端。
 6. 在 `system_manager_pkg` 中实现 `system_manager_node`，完成状态机、服务和 action 控制。
 7. 补齐 `mapping_bringup` 和 `sensor_bringup` 的 launch 文件，支持三机启动和单机调试。
@@ -271,3 +324,8 @@ ros2 topic echo /system/state
 
 ## 当前状态
 
+- 已完成 ROS 2 工作空间和多包目录规划。
+- 已完成 `robot_interfaces` 的 msg/srv/action 定义。
+- 已新增 `cloud_processing_pkg/fast_lio_bridge_node`，用于接入 FAST-LIO2 的 `/cloud_registered`。
+- 已预留各包的 `config/` 和 `launch/` 目录。
+- 除 FAST-LIO2 桥接节点外，多数业务节点仍待实现。

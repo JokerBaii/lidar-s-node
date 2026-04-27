@@ -1,0 +1,14 @@
+fast_lio_bridge_node:
+  ros__parameters:
+    # FAST-LIO2 commonly publishes the undistorted/registered cloud here.
+    input_cloud_topic: /cloud_registered
+
+    # Internal project outputs. Keep this stable for downstream fusion/model bridge nodes.
+    output_cloud_topic: /fusion/cloud
+    output_model_cloud_topic: /model/cloud
+
+    # Leave empty to preserve FAST-LIO2's frame_id. Set to "map" if downstream nodes require it.
+    output_frame_id: ""
+
+    publish_model_cloud: true
+    cloud_type: fast_lio_registered

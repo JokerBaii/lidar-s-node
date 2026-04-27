@@ -8,11 +8,25 @@ endif()
 # find dependencies
 find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
-find_package(std_msgs REQUIRED)
 find_package(sensor_msgs REQUIRED)
-find_package(geometry_msgs REQUIRED)
-find_package(pcl_ros REQUIRED)
-find_package(pcl_conversions REQUIRED)
+find_package(robot_interfaces REQUIRED)
+
+include_directories(include)
+
+add_executable(fast_lio_bridge_node
+  src/fast_lio_bridge_node.cpp
+)
+
+ament_target_dependencies(fast_lio_bridge_node
+  rclcpp
+  sensor_msgs
+  robot_interfaces
+)
+
+install(
+  TARGETS fast_lio_bridge_node
+  DESTINATION lib/${PROJECT_NAME}
+)
 
 if(BUILD_TESTING)
   find_package(ament_lint_auto REQUIRED)

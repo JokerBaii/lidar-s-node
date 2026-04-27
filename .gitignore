@@ -65,3 +65,5 @@ Thumbs.db
 .env
 .env.*
 *.local
+
+third_party/
