@@ -2,7 +2,7 @@
 
 三机分布式多传感器建模系统。项目基于 ROS 2 工作空间组织，用于接入深度摄像头和激光雷达。雷达侧建图和点云预处理交给 FAST-LIO2，本工程负责接入 FAST-LIO2 输出、统一话题、融合扩展、系统控制，并通过通信桥发送到建模/可视化端。
 
-当前仓库已经完成多包结构、接口包、配置目录和 launch 目录的搭建；多数节点源码、参数文件和 launch 文件仍处于占位阶段，适合作为后续实现的工程骨架。
+当前仓库已经完成多包结构、接口包、核心节点、参数文件和 launch 入口的搭建。深度图转点云、FAST-LIO2 点云桥接、基础点云融合、模型端 TCP/WebSocket 发送桥，以及系统状态/服务/action 管理都已提供可编译的基础实现，可作为上机联调和后续算法增强的工程底座。
 
 ## 系统架构
 
@@ -62,11 +62,11 @@ multi_sensor_mapping_ws/
 | 包名 | 作用 |
 | --- | --- |
 | `robot_interfaces` | 定义系统内部通信接口，包括关键帧、模型点云、系统状态、建图服务和建模 action。 |
-| `depth_camera_pkg` | 计划负责深度摄像头数据采集、深度图发布、深度图转点云。 |
+| `depth_camera_pkg` | 负责订阅深度图和相机内参，将深度图转换为 `PointCloud2` 并发布相机点云。 |
 | `cloud_processing_pkg` | 接入 FAST-LIO2 输出点云，将 `/cloud_registered` 转发为项目内部统一话题 `/fusion/cloud` 和 `/model/cloud`。 |
-| `cloud_fusion_pkg` | 计划负责多传感器点云时间同步、外参变换、坐标统一和融合输出。 |
-| `model_bridge_pkg` | 计划负责将融合点云或关键帧序列化，并通过 TCP/WebSocket 发送到建模端。 |
-| `system_manager_pkg` | 计划负责开始建图、停止建图、保存地图、重置系统、状态发布等流程控制。 |
+| `cloud_fusion_pkg` | 负责 FAST-LIO 点云和可选相机点云的时间容差匹配、TF 对齐、XYZ 融合输出。 |
+| `model_bridge_pkg` | 负责将 `ModelCloud` 序列化，并通过 TCP/WebSocket 或日志模式发送到建模端。 |
+| `system_manager_pkg` | 负责开始建图、停止建图、保存地图、重置系统、状态发布和建模 action 控制。 |
 | `sensor_bringup` | Fedora 传感器端启动包。 |
 | `mapping_bringup` | Ubuntu/Windows/单机调试等总启动入口。 |
 | `src/third_party/FAST_LIO_ROS2` | 第三方 FAST-LIO2 ROS 2 建图包，ROS 包名为 `fast_lio`。 |
@@ -233,9 +233,9 @@ MID360 默认使用：
 ros2 run cloud_processing_pkg fast_lio_bridge_node
 ```
 
-## 启动规划
+## 启动入口
 
-当前 `launch/` 文件仍为空文件，下面是预期启动入口：
+当前 `launch/` 文件已经补齐，常用入口如下：
 
 ```bash
 # Fedora：启动深度摄像头采集
@@ -296,11 +296,10 @@ ros2 launch mapping_bringup all_in_one.launch.py
 
 1. 接入外部 FAST-LIO2，确认 `/cloud_registered`、里程计和 TF 正常输出。
 2. 使用 `cloud_processing_pkg/fast_lio_bridge_node` 将 FAST-LIO2 点云转到 `/fusion/cloud` 和 `/model/cloud`。
-3. 补齐静态 TF，明确 `map`、`base_link`、`lidar_link`、`camera_link` 的关系。
-4. 如果后续仍需要深度相机参与融合，再在 `cloud_fusion_pkg` 中实现相机点云与 FAST-LIO2 地图坐标的融合。
-5. 在 `model_bridge_pkg` 中实现 `model_bridge_node`，完成融合点云发送到建模端。
-6. 在 `system_manager_pkg` 中实现 `system_manager_node`，完成状态机、服务和 action 控制。
-7. 补齐 `mapping_bringup` 和 `sensor_bringup` 的 launch 文件，支持三机启动和单机调试。
+3. 根据实机安装位置补齐静态 TF，明确 `map`、`base_link`、`lidar_link`、`camera_link` 的关系。
+4. 根据现场数据调节 `cloud_fusion_pkg/config/fusion_params.yaml` 中的同步容差、输出坐标系和是否发布融合后的 `ModelCloud`。
+5. 根据 Windows 建模端协议，调整 `model_bridge_pkg/config/bridge_params.yaml` 中的 TCP/WebSocket 地址、端口和发送频率。
+6. 将 `system_manager_pkg` 中当前的元数据保存占位逻辑替换为真实地图/模型导出逻辑。
 
 ## 多机运行注意事项
 
@@ -383,6 +382,9 @@ ros2 topic echo /system/state
 
 - 已完成 ROS 2 工作空间和多包目录规划。
 - 已完成 `robot_interfaces` 的 msg/srv/action 定义。
-- 已新增 `cloud_processing_pkg/fast_lio_bridge_node`，用于接入 FAST-LIO2 的 `/cloud_registered`。
-- 已预留各包的 `config/` 和 `launch/` 目录。
-- 除 FAST-LIO2 桥接节点外，多数业务节点仍待实现。
+- 已完成 `depth_camera_pkg/depth_camera_node`，用于深度图转点云。
+- 已完成 `cloud_processing_pkg/fast_lio_bridge_node`，用于接入 FAST-LIO2 的 `/cloud_registered`。
+- 已完成 `cloud_fusion_pkg/cloud_fusion_node`，用于基础点云对齐和融合。
+- 已完成 `model_bridge_pkg/model_bridge_node`，用于 TCP/WebSocket/log 模式发送建模点云。
+- 已完成 `system_manager_pkg/system_manager_node`，用于状态发布、建图服务和建模 action。
+- 已补齐 `mapping_bringup` 和 `sensor_bringup` 的常用启动入口。

@@ -1,0 +1,8 @@
+common:
+  use_sim_time: false
+  map_directory: data/maps
+  bag_directory: bags
+  model_receiver:
+    host: 127.0.0.1
+    tcp_port: 9000
+    websocket_port: 9001

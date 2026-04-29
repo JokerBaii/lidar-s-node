@@ -1,0 +1,16 @@
+cloud_fusion_node:
+  ros__parameters:
+    lidar_cloud_topic: /fusion/cloud
+    camera_cloud_topic: /depth_camera/points
+    output_cloud_topic: /fusion/cloud/fused
+    output_model_cloud_topic: /model/cloud
+
+    # Empty keeps the incoming FAST-LIO frame. Set to map/base_link when TF is available.
+    output_frame_id: ""
+
+    enable_camera_fusion: true
+    max_sync_interval_sec: 0.1
+
+    # Keep false by default because fast_lio_bridge_node already publishes /model/cloud.
+    publish_model_cloud: false
+    cloud_type: fused_cloud

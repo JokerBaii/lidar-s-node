@@ -15,6 +15,53 @@ find_package(pcl_ros REQUIRED)
 find_package(pcl_conversions REQUIRED)
 find_package(robot_interfaces REQUIRED)
 
+add_executable(model_bridge_node
+  src/model_bridge_node.cpp
+  src/cloud_serializer.cpp
+  src/tcp_sender.cpp
+  src/websocket_sender.cpp
+)
+
+set_target_properties(model_bridge_node PROPERTIES
+  CXX_STANDARD 17
+  CXX_STANDARD_REQUIRED ON
+  CXX_EXTENSIONS OFF
+)
+
+target_include_directories(model_bridge_node PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>
+)
+
+ament_target_dependencies(model_bridge_node
+  rclcpp
+  std_msgs
+  sensor_msgs
+  geometry_msgs
+  robot_interfaces
+)
+
+if(WIN32)
+  target_link_libraries(model_bridge_node ws2_32)
+endif()
+
+install(
+  TARGETS model_bridge_node
+  DESTINATION lib/${PROJECT_NAME}
+)
+
+install(
+  DIRECTORY include/
+  DESTINATION include
+)
+
+ament_export_include_directories(include)
+ament_export_dependencies(
+  rclcpp
+  sensor_msgs
+  robot_interfaces
+)
+
 if(BUILD_TESTING)
   find_package(ament_lint_auto REQUIRED)
   # the following line skips the linter which checks for copyrights

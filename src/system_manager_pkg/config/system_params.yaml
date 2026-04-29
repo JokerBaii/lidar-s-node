@@ -1,0 +1,13 @@
+system_manager_node:
+  ros__parameters:
+    state_topic: /system/state
+    start_mapping_service: /mapping/start
+    stop_mapping_service: /mapping/stop
+    save_map_service: /mapping/save
+    reset_system_service: /system/reset
+    build_model_action: /model/build
+
+    state_publish_period_sec: 1.0
+    map_directory: data/maps
+    default_map_format: pcd
+    model_build_duration_sec: 5.0

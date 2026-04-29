@@ -38,12 +38,35 @@ ament_target_dependencies(depth_to_cloud_node
   sensor_msgs
 )
 
+add_executable(depth_camera_node
+  src/depth_camera_node.cpp
+)
+
+set_target_properties(depth_camera_node PROPERTIES
+  CXX_STANDARD 17
+  CXX_STANDARD_REQUIRED ON
+  CXX_EXTENSIONS OFF
+)
+
+target_include_directories(depth_camera_node PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>
+)
+
+target_link_libraries(depth_camera_node
+  depth_to_cloud_node
+)
+
+ament_target_dependencies(depth_camera_node
+  rclcpp
+)
+
 install(
-  TARGETS depth_to_cloud_node
+  TARGETS depth_to_cloud_node depth_camera_node
   EXPORT export_${PROJECT_NAME}
   ARCHIVE DESTINATION lib
   LIBRARY DESTINATION lib
-  RUNTIME DESTINATION bin
+  RUNTIME DESTINATION lib/${PROJECT_NAME}
 )
 
 install(

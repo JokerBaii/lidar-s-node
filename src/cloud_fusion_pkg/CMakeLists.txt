@@ -17,6 +17,58 @@ find_package(tf2_sensor_msgs REQUIRED)
 find_package(message_filters REQUIRED)
 find_package(pcl_ros REQUIRED)
 find_package(pcl_conversions REQUIRED)
+find_package(robot_interfaces REQUIRED)
+
+add_executable(cloud_fusion_node
+  src/cloud_fusion_node.cpp
+  src/cloud_transformer.cpp
+  src/sync_policy.cpp
+)
+
+set_target_properties(cloud_fusion_node PROPERTIES
+  CXX_STANDARD 17
+  CXX_STANDARD_REQUIRED ON
+  CXX_EXTENSIONS OFF
+)
+
+target_include_directories(cloud_fusion_node PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>
+)
+
+ament_target_dependencies(cloud_fusion_node
+  rclcpp
+  std_msgs
+  sensor_msgs
+  geometry_msgs
+  tf2
+  tf2_ros
+  tf2_sensor_msgs
+  message_filters
+  pcl_ros
+  pcl_conversions
+  robot_interfaces
+)
+
+install(
+  TARGETS cloud_fusion_node
+  DESTINATION lib/${PROJECT_NAME}
+)
+
+install(
+  DIRECTORY include/
+  DESTINATION include
+)
+
+ament_export_include_directories(include)
+ament_export_dependencies(
+  rclcpp
+  sensor_msgs
+  tf2
+  tf2_ros
+  tf2_sensor_msgs
+  robot_interfaces
+)
 
 if(BUILD_TESTING)
   find_package(ament_lint_auto REQUIRED)

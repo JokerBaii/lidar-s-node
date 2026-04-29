@@ -1,0 +1,8 @@
+frames:
+  map: map
+  base_link: base_link
+  lidar_link: lidar_link
+  livox_frame: livox_frame
+  camera_link: camera_link
+  camera_depth_frame: camera_depth_frame
+  camera_color_frame: camera_color_frame

@@ -11,6 +11,11 @@
   <exec_depend>launch</exec_depend>
   <exec_depend>launch_ros</exec_depend>
   <exec_depend>cloud_processing_pkg</exec_depend>
+  <exec_depend>cloud_fusion_pkg</exec_depend>
+  <exec_depend>depth_camera_pkg</exec_depend>
+  <exec_depend>model_bridge_pkg</exec_depend>
+  <exec_depend>sensor_bringup</exec_depend>
+  <exec_depend>system_manager_pkg</exec_depend>
 
   <test_depend>ament_lint_auto</test_depend>
   <test_depend>ament_lint_common</test_depend>

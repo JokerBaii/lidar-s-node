@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <string>
 
@@ -80,11 +81,21 @@ bool DepthToCloudNode::getDepthValue(
     return false;
   }
 
+  if (image.data.empty()) {
+    return false;
+  }
+
   const uint8_t * row_ptr = image.data.data() + v * image.step;
 
   if (image.encoding == sensor_msgs::image_encodings::TYPE_16UC1 ||
       image.encoding == "16UC1")
   {
+    const auto byte_offset =
+      static_cast<std::size_t>(v) * image.step + static_cast<std::size_t>(u) * sizeof(uint16_t);
+    if (byte_offset + sizeof(uint16_t) > image.data.size()) {
+      return false;
+    }
+
     const uint16_t * pixel_ptr =
       reinterpret_cast<const uint16_t *>(row_ptr + u * sizeof(uint16_t));
 
@@ -101,6 +112,12 @@ bool DepthToCloudNode::getDepthValue(
   if (image.encoding == sensor_msgs::image_encodings::TYPE_32FC1 ||
       image.encoding == "32FC1")
   {
+    const auto byte_offset =
+      static_cast<std::size_t>(v) * image.step + static_cast<std::size_t>(u) * sizeof(float);
+    if (byte_offset + sizeof(float) > image.data.size()) {
+      return false;
+    }
+
     const float * pixel_ptr =
       reinterpret_cast<const float *>(row_ptr + u * sizeof(float));
 

@@ -8,6 +8,7 @@ depth_camera:
     color_info_topic: /camera/color/camera_info
 
     output_cloud_topic: /depth_camera/points
+    output_frame_id: camera_depth_frame
 
     camera_link_frame: camera_link
     depth_frame: camera_depth_frame

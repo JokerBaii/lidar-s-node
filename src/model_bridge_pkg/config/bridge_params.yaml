@@ -1,0 +1,15 @@
+model_bridge_node:
+  ros__parameters:
+    input_model_cloud_topic: /model/cloud
+    fallback_cloud_topic: /fusion/cloud/fused
+    subscribe_fallback_cloud: false
+
+    # tcp, websocket/ws, or log.
+    protocol: tcp
+    target_host: 127.0.0.1
+    tcp_port: 9000
+    websocket_port: 9001
+    websocket_path: /cloud
+
+    max_send_rate_hz: 10.0
+    raw_cloud_type: raw_pointcloud2
