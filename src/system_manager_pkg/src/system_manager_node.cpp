@@ -1,16 +1,23 @@
 #include "system_manager_pkg/system_manager_node.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
+#include <cstddef>
+#include <ctime>
 #include <exception>
 #include <filesystem>
 #include <functional>
 #include <fstream>
+#include <iomanip>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <utility>
 #include <vector>
+
+#include "system_manager_pkg/types.hpp"
 
 namespace system_manager_pkg
 {
@@ -25,6 +32,20 @@ std::string nonEmptyOrDefault(const std::string & value, const std::string & fal
   return value.empty() ? fallback : value;
 }
 
+std::string lowerCopy(std::string value)
+{
+  std::transform(value.begin(), value.end(), value.begin(), [](unsigned char c) {
+    return static_cast<char>(std::tolower(c));
+  });
+  return value;
+}
+
+bool supportedMapFormat(const std::string & format)
+{
+  return format == "pcd" || format == "ply" || format == "txt" ||
+    format == "yaml" || format == "map";
+}
+
 }  // namespace
 
 SystemManagerNode::SystemManagerNode(const rclcpp::NodeOptions & options)
@@ -33,6 +54,7 @@ SystemManagerNode::SystemManagerNode(const rclcpp::NodeOptions & options)
   message_("System is ready."),
   active_map_name_("default_map"),
   progress_(0.0F),
+  mapping_active_(false),
   building_model_(false)
 {
   const auto state_topic =
@@ -51,8 +73,18 @@ SystemManagerNode::SystemManagerNode(const rclcpp::NodeOptions & options)
     declare_parameter<double>("state_publish_period_sec", 1.0);
 
   map_directory_ = declare_parameter<std::string>("map_directory", "data/maps");
+  cache_directory_ = declare_parameter<std::string>("cache_directory", "data/cache");
   default_map_format_ = declare_parameter<std::string>("default_map_format", "pcd");
   model_build_duration_sec_ = declare_parameter<double>("model_build_duration_sec", 5.0);
+  state_history_limit_ = static_cast<std::size_t>(
+    std::max<i64>(1, declare_parameter<int>("state_history_limit", 50)));
+  default_map_format_ = normalizeMapFormat(default_map_format_);
+  model_build_duration_sec_ = std::max(0.0, model_build_duration_sec_);
+
+  {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    appendStateHistoryLocked(state_, message_);
+  }
 
   state_pub_ = create_publisher<robot_interfaces::msg::SystemState>(state_topic, 10);
   state_timer_ = create_wall_timer(
@@ -135,6 +167,7 @@ void SystemManagerNode::setState(
   state_ = state;
   message_ = message;
   progress_ = std::clamp(progress, 0.0F, 1.0F);
+  appendStateHistoryLocked(state_, message_);
 }
 
 void SystemManagerNode::handleStartMapping(
@@ -143,16 +176,23 @@ void SystemManagerNode::handleStartMapping(
 {
   {
     std::lock_guard<std::mutex> lock(state_mutex_);
-    if (state_ == "mapping") {
+    if (mapping_active_) {
       response->success = false;
       response->message = "Mapping is already running.";
       return;
     }
+    if (building_model_) {
+      response->success = false;
+      response->message = "Cannot start mapping while model building is running.";
+      return;
+    }
 
-    active_map_name_ = nonEmptyOrDefault(request->map_name, "default_map");
+    active_map_name_ = sanitizeArtifactName(request->map_name, "default_map");
     state_ = "mapping";
     message_ = "Mapping started: " + active_map_name_;
     progress_ = 0.0F;
+    mapping_active_ = true;
+    appendStateHistoryLocked(state_, message_);
   }
 
   response->success = true;
@@ -164,9 +204,19 @@ void SystemManagerNode::handleStopMapping(
   const std::shared_ptr<StopMapping::Request> request,
   std::shared_ptr<StopMapping::Response> response)
 {
+  {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    if (!mapping_active_) {
+      response->success = false;
+      response->message = "Mapping is not running.";
+      return;
+    }
+  }
+
   if (request->save_before_stop) {
     std::string error_message;
     const auto path = defaultMapPath("", default_map_format_);
+    // 当前节点只负责管理层占位产物，真实点云地图由建图链路生成。
     if (!writeMetadataFile(path, "map", error_message)) {
       setState("error", error_message, 1.0F);
       response->success = false;
@@ -176,7 +226,14 @@ void SystemManagerNode::handleStopMapping(
     }
   }
 
-  setState("stopped", "Mapping stopped.", 1.0F);
+  {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    state_ = "stopped";
+    message_ = "Mapping stopped.";
+    progress_ = 1.0F;
+    mapping_active_ = false;
+    appendStateHistoryLocked(state_, message_);
+  }
   response->success = true;
   response->message = "Mapping stopped.";
   publishState();
@@ -186,8 +243,13 @@ void SystemManagerNode::handleSaveMap(
   const std::shared_ptr<SaveMap::Request> request,
   std::shared_ptr<SaveMap::Response> response)
 {
-  const auto format = nonEmptyOrDefault(request->file_format, default_map_format_);
+  const auto format = normalizeMapFormat(nonEmptyOrDefault(request->file_format, default_map_format_));
   const auto path = defaultMapPath(request->file_path, format);
+  bool was_mapping_active = false;
+  {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    was_mapping_active = mapping_active_;
+  }
 
   setState("saving", "Saving map to " + path, 0.5F);
 
@@ -200,7 +262,7 @@ void SystemManagerNode::handleSaveMap(
     return;
   }
 
-  setState("mapping", "Map saved to " + path, 1.0F);
+  setState(was_mapping_active ? "mapping" : "idle", "Map saved to " + path, 1.0F);
   response->success = true;
   response->message = "Map saved to " + path;
   publishState();
@@ -210,13 +272,26 @@ void SystemManagerNode::handleResetSystem(
   const std::shared_ptr<ResetSystem::Request> request,
   std::shared_ptr<ResetSystem::Response> response)
 {
+  if (request->clear_cache) {
+    std::string error_message;
+    if (!clearCache(error_message)) {
+      setState("error", error_message, 1.0F);
+      response->success = false;
+      response->message = error_message;
+      publishState();
+      return;
+    }
+  }
+
   {
     std::lock_guard<std::mutex> lock(state_mutex_);
     active_map_name_ = "default_map";
     state_ = "idle";
     message_ = request->clear_cache ? "System reset and cache cleared." : "System reset.";
     progress_ = 0.0F;
+    mapping_active_ = false;
     building_model_ = false;
+    appendStateHistoryLocked(state_, message_);
   }
 
   response->success = true;
@@ -254,6 +329,7 @@ rclcpp_action::CancelResponse SystemManagerNode::handleBuildModelCancel(
 void SystemManagerNode::handleBuildModelAccepted(
   const std::shared_ptr<GoalHandleBuildModel> goal_handle)
 {
+  // action 执行放到独立线程，避免长时间构建过程阻塞 ROS executor。
   std::thread{std::bind(&SystemManagerNode::executeBuildModel, this, goal_handle)}.detach();
 }
 
@@ -280,6 +356,7 @@ void SystemManagerNode::executeBuildModel(
   const auto total_steps = std::max(1, static_cast<int>(model_build_duration_sec_ * 10.0));
   rclcpp::Rate rate(10.0);
 
+  // 这里用阶段化进度模拟建模流程，给上层 UI/调度器提供稳定的 action 行为。
   for (int step = 0; step <= total_steps; ++step) {
     if (goal_handle->is_canceling()) {
       auto result = std::make_shared<BuildModel::Result>();
@@ -310,7 +387,7 @@ void SystemManagerNode::executeBuildModel(
 
   std::string error_message;
   if (!goal->output_path.empty()) {
-    const auto model_name = nonEmptyOrDefault(goal->model_name, "model");
+    const auto model_name = sanitizeArtifactName(goal->model_name, "model");
     const auto path = (std::filesystem::path(goal->output_path) / (model_name + ".model.txt")).string();
     if (!writeMetadataFile(path, "model", error_message)) {
       auto result = std::make_shared<BuildModel::Result>();
@@ -343,6 +420,7 @@ std::string SystemManagerNode::defaultMapPath(
   const std::string & format) const
 {
   if (!requested_path.empty()) {
+    // 显式路径优先，便于外部调用者把地图保存到指定挂载目录。
     return requested_path;
   }
 
@@ -352,8 +430,9 @@ std::string SystemManagerNode::defaultMapPath(
     map_name = active_map_name_;
   }
 
-  const auto extension = format.empty() ? default_map_format_ : format;
-  return (std::filesystem::path(map_directory_) / (map_name + "." + extension)).string();
+  const auto extension = normalizeMapFormat(format.empty() ? default_map_format_ : format);
+  return (std::filesystem::path(map_directory_) /
+          (sanitizeArtifactName(map_name, "default_map") + "." + extension)).string();
 }
 
 bool SystemManagerNode::writeMetadataFile(
@@ -375,21 +454,130 @@ bool SystemManagerNode::writeMetadataFile(
 
     std::string state_snapshot;
     std::string map_snapshot;
+    std::vector<std::string> history_snapshot;
     {
+      // 文件 I/O 不持锁，只复制状态快照，避免服务请求阻塞状态发布。
       std::lock_guard<std::mutex> lock(state_mutex_);
       state_snapshot = state_;
       map_snapshot = active_map_name_;
+      history_snapshot = state_history_;
     }
 
     file << "artifact_type: " << artifact_type << '\n';
     file << "map_name: " << map_snapshot << '\n';
     file << "state: " << state_snapshot << '\n';
+    file << "created_at: " << currentWallTimeString() << '\n';
     file << "created_by: system_manager_node\n";
+    file << "history:\n";
+    for (const auto & entry : history_snapshot) {
+      file << "  - " << entry << '\n';
+    }
     return true;
   } catch (const std::exception & ex) {
     error_message = "Failed to write " + artifact_type + " metadata: " + ex.what();
     return false;
   }
+}
+
+void SystemManagerNode::appendStateHistoryLocked(
+  const std::string & state,
+  const std::string & message)
+{
+  std::ostringstream entry;
+  entry << currentWallTimeString() << " | " << state << " | " << message;
+  state_history_.push_back(entry.str());
+  if (state_history_.size() > state_history_limit_) {
+    // 历史记录做有界保留，避免长时间运行后状态消息无限增长到磁盘产物里。
+    state_history_.erase(
+      state_history_.begin(),
+      state_history_.begin() + static_cast<std::ptrdiff_t>(
+        state_history_.size() - state_history_limit_));
+  }
+}
+
+std::string SystemManagerNode::sanitizeArtifactName(
+  const std::string & value,
+  const std::string & fallback) const
+{
+  std::string output;
+  output.reserve(value.size());
+
+  for (const auto c : value) {
+    const auto uc = static_cast<unsigned char>(c);
+    if (std::isalnum(uc) || c == '_' || c == '-' || c == '.') {
+      output.push_back(c);
+    } else if (std::isspace(uc)) {
+      output.push_back('_');
+    }
+  }
+
+  // 避免把隐藏文件名或相对路径片段作为自动生成的产物名。
+  while (!output.empty() && output.front() == '.') {
+    output.erase(output.begin());
+  }
+  if (output.empty()) {
+    output = fallback;
+  }
+  if (output.size() > 80U) {
+    output.resize(80U);
+  }
+  return output;
+}
+
+std::string SystemManagerNode::normalizeMapFormat(const std::string & format) const
+{
+  auto normalized = lowerCopy(nonEmptyOrDefault(format, "pcd"));
+  while (!normalized.empty() && normalized.front() == '.') {
+    normalized.erase(normalized.begin());
+  }
+
+  if (supportedMapFormat(normalized)) {
+    return normalized;
+  }
+
+  const auto default_format = lowerCopy(default_map_format_);
+  const auto fallback = supportedMapFormat(default_format) ? default_format : "pcd";
+  RCLCPP_WARN(
+    get_logger(),
+    "Unsupported map format '%s'，已回退为 '%s'。",
+    format.c_str(),
+    fallback.c_str());
+  return fallback;
+}
+
+bool SystemManagerNode::clearCache(std::string & error_message) const
+{
+  try {
+    if (cache_directory_.empty()) {
+      return true;
+    }
+
+    const std::filesystem::path cache_path(cache_directory_);
+    if (std::filesystem::exists(cache_path)) {
+      std::filesystem::remove_all(cache_path);
+    }
+    std::filesystem::create_directories(cache_path);
+    return true;
+  } catch (const std::exception & ex) {
+    error_message = "Failed to clear cache directory: " + std::string(ex.what());
+    return false;
+  }
+}
+
+std::string SystemManagerNode::currentWallTimeString() const
+{
+  const auto now = std::chrono::system_clock::now();
+  const auto now_time = std::chrono::system_clock::to_time_t(now);
+  std::tm local_time {};
+#ifdef _WIN32
+  localtime_s(&local_time, &now_time);
+#else
+  localtime_r(&now_time, &local_time);
+#endif
+
+  std::ostringstream out;
+  out << std::put_time(&local_time, "%Y-%m-%d %H:%M:%S");
+  return out.str();
 }
 
 }  // namespace system_manager_pkg

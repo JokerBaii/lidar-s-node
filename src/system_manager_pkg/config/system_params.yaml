@@ -9,5 +9,7 @@ system_manager_node:
 
     state_publish_period_sec: 1.0
     map_directory: data/maps
+    cache_directory: data/cache
     default_map_format: pcd
+    state_history_limit: 50
     model_build_duration_sec: 5.0
