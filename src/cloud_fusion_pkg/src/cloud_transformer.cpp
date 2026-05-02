@@ -20,6 +20,7 @@ bool CloudTransformer::transform(
   sensor_msgs::msg::PointCloud2 & output)
 {
   if (target_frame.empty() || input.header.frame_id == target_frame) {
+    // 空目标帧表示沿用输入坐标系；同帧时直接返回，避免无意义 TF 查询。
     output = input;
     return true;
   }
@@ -36,6 +37,43 @@ bool CloudTransformer::transform(
       input.header.frame_id.c_str(),
       target_frame.c_str(),
       ex.what());
+    return false;
+  }
+}
+
+bool CloudTransformer::lookupFrameOrigin(
+  const std::string & target_frame,
+  const std::string & origin_frame,
+  const builtin_interfaces::msg::Time & stamp,
+  double & x,
+  double & y,
+  double & z)
+{
+  if (target_frame.empty() || origin_frame.empty()) {
+    // 任一 frame 未配置时，调用方会退化为不按传感器原点做距离限制。
+    return false;
+  }
+
+  if (target_frame == origin_frame) {
+    x = 0.0;
+    y = 0.0;
+    z = 0.0;
+    return true;
+  }
+
+  try {
+    // 只需要 origin_frame 在目标帧里的平移量，用它作为距离过滤的球心。
+    const auto transform =
+      tf_buffer_->lookupTransform(
+        target_frame,
+        origin_frame,
+        rclcpp::Time(stamp),
+        tf2::durationFromSec(0.05));
+    x = transform.transform.translation.x;
+    y = transform.transform.translation.y;
+    z = transform.transform.translation.z;
+    return true;
+  } catch (const tf2::TransformException &) {
     return false;
   }
 }

@@ -3,7 +3,7 @@
 <package format="3">
   <name>cloud_fusion_pkg</name>
   <version>0.0.0</version>
-  <description>TODO: Package description</description>
+  <description>Multi-source point cloud synchronization, TF alignment, fusion, and denoising.</description>
   <maintainer email="by17815777533@gmail.com">jokerbai</maintainer>
   <license>MIT</license>
 

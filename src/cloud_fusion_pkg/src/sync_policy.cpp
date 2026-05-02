@@ -20,6 +20,7 @@ void SyncPolicy::setMaxInterval(double max_interval_sec)
 
 bool SyncPolicy::isWithinTolerance(const rclcpp::Time & lhs, const rclcpp::Time & rhs) const
 {
+  // 融合只关心两帧时间戳的绝对差，不要求相机帧一定早于或晚于雷达帧。
   const auto delta_ns = std::llabs((lhs - rhs).nanoseconds());
   return delta_ns <= max_interval_.nanoseconds();
 }
