@@ -12,4 +12,6 @@ model_bridge_node:
     websocket_path: /cloud
 
     max_send_rate_hz: 10.0
+    max_packet_bytes: 20000000
+    statistics_log_period_sec: 5.0
     raw_cloud_type: raw_pointcloud2

@@ -10,16 +10,32 @@ namespace model_bridge_pkg
 namespace
 {
 
-void appendUint32BE(std::vector<uint8_t> & output, uint32_t value)
+void appendUint32BE(std::vector<u8> & output, u32 value)
 {
-  output.push_back(static_cast<uint8_t>((value >> 24) & 0xff));
-  output.push_back(static_cast<uint8_t>((value >> 16) & 0xff));
-  output.push_back(static_cast<uint8_t>((value >> 8) & 0xff));
-  output.push_back(static_cast<uint8_t>(value & 0xff));
+  // 包头长度固定使用网络字节序，便于非 C++ 客户端按同一协议解析。
+  output.push_back(static_cast<u8>((value >> 24) & 0xff));
+  output.push_back(static_cast<u8>((value >> 16) & 0xff));
+  output.push_back(static_cast<u8>((value >> 8) & 0xff));
+  output.push_back(static_cast<u8>(value & 0xff));
+}
+
+u32 crc32(const std::vector<u8> & data)
+{
+  // CRC 只覆盖 payload，接收端可以先读完 header 再校验点云原始字节。
+  u32 crc = 0xffffffffU;
+  for (const auto byte : data) {
+    crc ^= static_cast<u32>(byte);
+    for (int bit = 0; bit < 8; ++bit) {
+      const u32 mask = 0U - (crc & 1U);
+      crc = (crc >> 1U) ^ (0xedb88320U & mask);
+    }
+  }
+  return ~crc;
 }
 
 std::string sanitize(std::string value)
 {
+  // header 是逐行文本格式，字段值里的换行必须去掉，否则会破坏键值解析。
   std::replace(value.begin(), value.end(), '\n', ' ');
   std::replace(value.begin(), value.end(), '\r', ' ');
   return value;
@@ -41,7 +57,7 @@ std::string fieldsToString(const sensor_msgs::msg::PointCloud2 & cloud)
 
 }  // namespace
 
-std::vector<uint8_t> CloudSerializer::serialize(
+std::vector<u8> CloudSerializer::serialize(
   const robot_interfaces::msg::ModelCloud & msg)
 {
   const auto & cloud = msg.cloud;
@@ -62,12 +78,14 @@ std::vector<uint8_t> CloudSerializer::serialize(
   header << "is_dense=" << (cloud.is_dense ? 1 : 0) << '\n';
   header << "fields=" << fieldsToString(cloud) << '\n';
   header << "payload_bytes=" << cloud.data.size() << '\n';
+  header << "payload_crc32=" << crc32(cloud.data) << '\n';
 
   const auto header_text = header.str();
 
-  std::vector<uint8_t> packet;
-  packet.reserve(sizeof(uint32_t) + header_text.size() + cloud.data.size());
-  appendUint32BE(packet, static_cast<uint32_t>(header_text.size()));
+  std::vector<u8> packet;
+  packet.reserve(sizeof(u32) + header_text.size() + cloud.data.size());
+  // 数据包格式: 4 字节 header 长度 + UTF-8 文本 header + PointCloud2 原始 data。
+  appendUint32BE(packet, static_cast<u32>(header_text.size()));
   packet.insert(packet.end(), header_text.begin(), header_text.end());
   packet.insert(packet.end(), cloud.data.begin(), cloud.data.end());
   return packet;
@@ -76,7 +94,7 @@ std::vector<uint8_t> CloudSerializer::serialize(
 robot_interfaces::msg::ModelCloud CloudSerializer::fromPointCloud(
   const sensor_msgs::msg::PointCloud2 & cloud,
   const std::string & cloud_type,
-  uint32_t cloud_id)
+  u32 cloud_id)
 {
   robot_interfaces::msg::ModelCloud model_cloud;
   model_cloud.header = cloud.header;

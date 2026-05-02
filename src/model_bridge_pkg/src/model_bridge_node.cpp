@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstddef>
 #include <functional>
 #include <memory>
 #include <string>
@@ -28,7 +29,13 @@ std::string lowerCopy(std::string value)
 ModelBridgeNode::ModelBridgeNode(const rclcpp::NodeOptions & options)
 : Node("model_bridge_node", options),
   max_send_rate_hz_(declare_parameter<double>("max_send_rate_hz", 10.0)),
+  max_packet_bytes_(static_cast<std::size_t>(
+    std::max<i64>(0, declare_parameter<int>("max_packet_bytes", 20000000)))),
+  statistics_log_period_sec_(declare_parameter<double>("statistics_log_period_sec", 5.0)),
   last_send_time_(0, 0, get_clock()->get_clock_type()),
+  sent_packets_(0),
+  failed_packets_(0),
+  rate_limited_packets_(0),
   raw_cloud_id_(0)
 {
   const auto input_model_cloud_topic =
@@ -40,11 +47,16 @@ ModelBridgeNode::ModelBridgeNode(const rclcpp::NodeOptions & options)
 
   protocol_ = lowerCopy(declare_parameter<std::string>("protocol", "tcp"));
   raw_cloud_type_ = declare_parameter<std::string>("raw_cloud_type", "raw_pointcloud2");
+  if (max_send_rate_hz_ < 0.0) {
+    RCLCPP_WARN(get_logger(), "max_send_rate_hz < 0，已关闭发送限速。");
+    max_send_rate_hz_ = 0.0;
+  }
+  statistics_log_period_sec_ = std::max(0.0, statistics_log_period_sec_);
 
   const auto target_host = declare_parameter<std::string>("target_host", "127.0.0.1");
-  const auto tcp_port = static_cast<uint16_t>(declare_parameter<int>("tcp_port", 9000));
+  const auto tcp_port = static_cast<u16>(declare_parameter<int>("tcp_port", 9000));
   const auto websocket_port =
-    static_cast<uint16_t>(declare_parameter<int>("websocket_port", 9001));
+    static_cast<u16>(declare_parameter<int>("websocket_port", 9001));
   const auto websocket_path = declare_parameter<std::string>("websocket_path", "/cloud");
 
   tcp_sender_.configure(target_host, tcp_port);
@@ -69,6 +81,11 @@ ModelBridgeNode::ModelBridgeNode(const rclcpp::NodeOptions & options)
     input_model_cloud_topic.c_str(),
     protocol_.c_str(),
     target_host.c_str());
+  RCLCPP_INFO(
+    get_logger(),
+    "max_send_rate_hz=%.3f, max_packet_bytes=%zu",
+    max_send_rate_hz_,
+    max_packet_bytes_);
 }
 
 bool ModelBridgeNode::shouldSend()
@@ -78,6 +95,7 @@ bool ModelBridgeNode::shouldSend()
   }
 
   const auto now = get_clock()->now();
+  // 限速按成功进入发送流程的时间计算，避免高频点云把网络线程持续占满。
   if (last_send_time_.nanoseconds() == 0 ||
       (now - last_send_time_).seconds() >= (1.0 / max_send_rate_hz_))
   {
@@ -85,6 +103,7 @@ bool ModelBridgeNode::shouldSend()
     return true;
   }
 
+  ++rate_limited_packets_;
   return false;
 }
 
@@ -104,12 +123,25 @@ void ModelBridgeNode::rawCloudCallback(sensor_msgs::msg::PointCloud2::ConstShare
     return;
   }
 
+  // fallback 模式把普通 PointCloud2 包装成 ModelCloud，方便下游只实现一种协议。
   auto model_cloud = CloudSerializer::fromPointCloud(*msg, raw_cloud_type_, raw_cloud_id_++);
   sendPacket(CloudSerializer::serialize(model_cloud));
 }
 
-void ModelBridgeNode::sendPacket(const std::vector<uint8_t> & packet)
+void ModelBridgeNode::sendPacket(const std::vector<u8> & packet)
 {
+  if (max_packet_bytes_ > 0U && packet.size() > max_packet_bytes_) {
+    ++failed_packets_;
+    RCLCPP_WARN_THROTTLE(
+      get_logger(),
+      *get_clock(),
+      3000,
+      "建模数据包过大，已丢弃: %zu > %zu bytes",
+      packet.size(),
+      max_packet_bytes_);
+    return;
+  }
+
   bool ok = false;
 
   if (protocol_ == "tcp") {
@@ -117,12 +149,14 @@ void ModelBridgeNode::sendPacket(const std::vector<uint8_t> & packet)
   } else if (protocol_ == "websocket" || protocol_ == "ws") {
     ok = websocket_sender_.sendBinary(packet);
   } else if (protocol_ == "log" || protocol_ == "none") {
+    // log/none 用于联调序列化和限速逻辑，不实际建立网络连接。
     RCLCPP_INFO_THROTTLE(
       get_logger(),
       *get_clock(),
       2000,
       "Serialized model cloud packet: %zu bytes",
       packet.size());
+    ++sent_packets_;
     return;
   } else {
     RCLCPP_WARN_THROTTLE(
@@ -135,11 +169,27 @@ void ModelBridgeNode::sendPacket(const std::vector<uint8_t> & packet)
   }
 
   if (!ok) {
+    ++failed_packets_;
     RCLCPP_WARN_THROTTLE(
       get_logger(),
       *get_clock(),
       3000,
       "Failed to send model cloud packet through protocol '%s'.",
+      protocol_.c_str());
+    return;
+  }
+
+  ++sent_packets_;
+  if (statistics_log_period_sec_ > 0.0) {
+    RCLCPP_INFO_THROTTLE(
+      get_logger(),
+      *get_clock(),
+      std::max(1, static_cast<int>(statistics_log_period_sec_ * 1000.0)),
+      "模型桥发送统计: sent=%llu failed=%llu rate_limited=%llu last_packet=%zu bytes protocol='%s'",
+      static_cast<unsigned long long>(sent_packets_),
+      static_cast<unsigned long long>(failed_packets_),
+      static_cast<unsigned long long>(rate_limited_packets_),
+      packet.size(),
       protocol_.c_str());
   }
 }
