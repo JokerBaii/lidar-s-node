@@ -17,6 +17,10 @@ depth_camera:
     min_depth_m: 0.6
     max_depth_m: 8.0
     depth_scale: 0.001
+    pixel_step: 1
+    max_points_per_cloud: 250000
+    max_camera_info_age_sec: 5.0
+    statistics_log_period_sec: 5.0
 
     publish_cloud: true
     use_color: false
