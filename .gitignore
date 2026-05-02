@@ -68,3 +68,6 @@ Thumbs.db
 *.local
 
 third_party/
+
+codex/
+.codex
