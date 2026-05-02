@@ -13,3 +13,13 @@ fast_lio_bridge_node:
 
     publish_model_cloud: true
     cloud_type: fast_lio_registered
+
+    enable_filtering: true
+    range_origin_frame_id: lidar_link
+    min_range_m: 0.1
+    max_range_m: 120.0
+    voxel_leaf_size_m: 0.08
+    enable_statistical_outlier_removal: true
+    sor_mean_k: 16
+    sor_stddev_mul_thresh: 1.0
+    statistics_log_period_sec: 5.0

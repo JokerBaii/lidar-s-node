@@ -13,6 +13,8 @@ find_package(robot_interfaces REQUIRED)
 find_package(tf2 REQUIRED)
 find_package(tf2_ros REQUIRED)
 find_package(tf2_sensor_msgs REQUIRED)
+find_package(pcl_ros REQUIRED)
+find_package(pcl_conversions REQUIRED)
 
 add_executable(fast_lio_bridge_node
   src/fast_lio_bridge_node.cpp
@@ -35,6 +37,8 @@ ament_target_dependencies(fast_lio_bridge_node
   tf2
   tf2_ros
   tf2_sensor_msgs
+  pcl_ros
+  pcl_conversions
 )
 
 install(
@@ -56,6 +60,8 @@ ament_export_dependencies(
   tf2
   tf2_ros
   tf2_sensor_msgs
+  pcl_ros
+  pcl_conversions
 )
 
 if(BUILD_TESTING)
