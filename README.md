@@ -152,17 +152,26 @@ sudo apt install -y \
 在工作空间根目录执行：
 
 ```bash
-source /opt/ros/humble/setup.bash
-colcon build --symlink-install
+./scripts/build_all.sh
 source install/setup.bash
 ```
 
-只编译接口包：
+按单机目录编译：
 
 ```bash
-colcon build --packages-select robot_interfaces --symlink-install
+# Fedora 深度摄像头端
+./scripts/build_fedora.sh
+
+# Ubuntu 建图和融合端
+./scripts/build_ubuntu.sh
+
+# Windows 建模接收端
+./scripts/build_windows.sh
+
 source install/setup.bash
 ```
+
+注意：`robot_interfaces` 是共享接口包，工作区里只能保留一份。Windows 端单独编译时需要同时编译 `src/ubuntu/robot_interfaces`，已在 `scripts/build_windows.sh` 中处理。
 
 检查接口是否生成成功：
 
