@@ -84,9 +84,9 @@ private:
   double max_depth_m_;
   double depth_scale_;
   int pixel_step_;
-  std::size_t max_points_per_cloud_;
+  std::size_t max_cloud_points_;
   double max_camera_info_age_sec_;
-  double statistics_log_period_sec_;
+  double stats_log_period_sec_;
   bool publish_cloud_;
 };
 

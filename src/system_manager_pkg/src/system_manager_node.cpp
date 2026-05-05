@@ -67,9 +67,9 @@ SystemManagerNode::SystemManagerNode(const rclcpp::NodeOptions & options)
     declare_parameter<std::string>("save_map_service", "/mapping/save");
   const auto reset_service =
     declare_parameter<std::string>("reset_system_service", "/system/reset");
-  const auto build_model_action =
+  const auto build_action =
     declare_parameter<std::string>("build_model_action", "/model/build");
-  const auto state_publish_period_sec =
+  const auto state_pub_sec =
     declare_parameter<double>("state_publish_period_sec", 1.0);
 
   map_directory_ = declare_parameter<std::string>("map_directory", "data/maps");
@@ -83,12 +83,12 @@ SystemManagerNode::SystemManagerNode(const rclcpp::NodeOptions & options)
 
   {
     std::lock_guard<std::mutex> lock(state_mutex_);
-    appendStateHistoryLocked(state_, message_);
+    appendHistoryLocked(state_, message_);
   }
 
   state_pub_ = create_publisher<robot_interfaces::msg::SystemState>(state_topic, 10);
   state_timer_ = create_wall_timer(
-    std::chrono::duration<double>(state_publish_period_sec),
+    std::chrono::duration<double>(state_pub_sec),
     std::bind(&SystemManagerNode::publishState, this));
 
   start_mapping_srv_ = create_service<StartMapping>(
@@ -123,9 +123,9 @@ SystemManagerNode::SystemManagerNode(const rclcpp::NodeOptions & options)
       std::placeholders::_1,
       std::placeholders::_2));
 
-  build_model_action_server_ = rclcpp_action::create_server<BuildModel>(
+  build_model_server_ = rclcpp_action::create_server<BuildModel>(
     this,
-    build_model_action,
+    build_action,
     std::bind(
       &SystemManagerNode::handleBuildModelGoal,
       this,
@@ -136,7 +136,7 @@ SystemManagerNode::SystemManagerNode(const rclcpp::NodeOptions & options)
       this,
       std::placeholders::_1),
     std::bind(
-      &SystemManagerNode::handleBuildModelAccepted,
+      &SystemManagerNode::handleBuildAccepted,
       this,
       std::placeholders::_1));
 
@@ -167,7 +167,7 @@ void SystemManagerNode::setState(
   state_ = state;
   message_ = message;
   progress_ = std::clamp(progress, 0.0F, 1.0F);
-  appendStateHistoryLocked(state_, message_);
+  appendHistoryLocked(state_, message_);
 }
 
 void SystemManagerNode::handleStartMapping(
@@ -192,7 +192,7 @@ void SystemManagerNode::handleStartMapping(
     message_ = "Mapping started: " + active_map_name_;
     progress_ = 0.0F;
     mapping_active_ = true;
-    appendStateHistoryLocked(state_, message_);
+    appendHistoryLocked(state_, message_);
   }
 
   response->success = true;
@@ -232,7 +232,7 @@ void SystemManagerNode::handleStopMapping(
     message_ = "Mapping stopped.";
     progress_ = 1.0F;
     mapping_active_ = false;
-    appendStateHistoryLocked(state_, message_);
+    appendHistoryLocked(state_, message_);
   }
   response->success = true;
   response->message = "Mapping stopped.";
@@ -291,7 +291,7 @@ void SystemManagerNode::handleResetSystem(
     progress_ = 0.0F;
     mapping_active_ = false;
     building_model_ = false;
-    appendStateHistoryLocked(state_, message_);
+    appendHistoryLocked(state_, message_);
   }
 
   response->success = true;
@@ -326,7 +326,7 @@ rclcpp_action::CancelResponse SystemManagerNode::handleBuildModelCancel(
   return rclcpp_action::CancelResponse::ACCEPT;
 }
 
-void SystemManagerNode::handleBuildModelAccepted(
+void SystemManagerNode::handleBuildAccepted(
   const std::shared_ptr<GoalHandleBuildModel> goal_handle)
 {
   // action 执行放到独立线程，避免长时间构建过程阻塞 ROS executor。
@@ -479,7 +479,7 @@ bool SystemManagerNode::writeMetadataFile(
   }
 }
 
-void SystemManagerNode::appendStateHistoryLocked(
+void SystemManagerNode::appendHistoryLocked(
   const std::string & state,
   const std::string & message)
 {

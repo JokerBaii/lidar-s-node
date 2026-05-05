@@ -98,7 +98,7 @@ pcl::PointCloud<pcl::PointXYZ>::Ptr voxelFilteredCloud(
   return output;
 }
 
-pcl::PointCloud<pcl::PointXYZ>::Ptr statisticalFilteredCloud(
+pcl::PointCloud<pcl::PointXYZ>::Ptr outlierFilteredCloud(
   const pcl::PointCloud<pcl::PointXYZ>::Ptr & input,
   bool enabled,
   int mean_k,
@@ -152,11 +152,11 @@ CloudFusionNode::CloudFusionNode(const rclcpp::NodeOptions & options)
   camera_range_origin_frame_id_ =
     declare_parameter<std::string>("camera_range_origin_frame_id", "camera_depth_frame");
   fusion_voxel_leaf_size_m_ = declare_parameter<double>("fusion_voxel_leaf_size_m", 0.05);
-  enable_statistical_outlier_removal_ =
+  outlier_filter_enabled_ =
     declare_parameter<bool>("enable_statistical_outlier_removal", true);
-  sor_mean_k_ = declare_parameter<int>("sor_mean_k", 12);
-  sor_stddev_mul_thresh_ = declare_parameter<double>("sor_stddev_mul_thresh", 1.0);
-  statistics_log_period_sec_ = declare_parameter<double>("statistics_log_period_sec", 5.0);
+  outlier_mean_k_ = declare_parameter<int>("sor_mean_k", 12);
+  outlier_stddev_mul_thresh_ = declare_parameter<double>("sor_stddev_mul_thresh", 1.0);
+  stats_log_period_sec_ = declare_parameter<double>("statistics_log_period_sec", 5.0);
 
   lidar_min_range_m_ = std::max(0.0, lidar_min_range_m_);
   camera_min_range_m_ = std::max(0.0, camera_min_range_m_);
@@ -169,9 +169,9 @@ CloudFusionNode::CloudFusionNode(const rclcpp::NodeOptions & options)
     camera_max_range_m_ = 0.0;
   }
   fusion_voxel_leaf_size_m_ = std::max(0.0, fusion_voxel_leaf_size_m_);
-  sor_mean_k_ = std::max(3, sor_mean_k_);
-  sor_stddev_mul_thresh_ = std::max(0.1, sor_stddev_mul_thresh_);
-  statistics_log_period_sec_ = std::max(0.0, statistics_log_period_sec_);
+  outlier_mean_k_ = std::max(3, outlier_mean_k_);
+  outlier_stddev_mul_thresh_ = std::max(0.1, outlier_stddev_mul_thresh_);
+  stats_log_period_sec_ = std::max(0.0, stats_log_period_sec_);
 
   transformer_ = std::make_unique<CloudTransformer>(*this);
 
@@ -205,9 +205,9 @@ CloudFusionNode::CloudFusionNode(const rclcpp::NodeOptions & options)
     get_logger(),
     "fusion voxel=%.3f, sor=%s(k=%d,std=%.2f), lidar_range=[%.2f, %.2f]@'%s', camera_range=[%.2f, %.2f]@'%s'",
     fusion_voxel_leaf_size_m_,
-    enable_statistical_outlier_removal_ ? "true" : "false",
-    sor_mean_k_,
-    sor_stddev_mul_thresh_,
+    outlier_filter_enabled_ ? "true" : "false",
+    outlier_mean_k_,
+    outlier_stddev_mul_thresh_,
     lidar_min_range_m_,
     lidar_max_range_m_,
     lidar_range_origin_frame_id_.empty() ? "<cloud_origin>" : lidar_range_origin_frame_id_.c_str(),
@@ -261,11 +261,11 @@ bool CloudFusionNode::mergeCloudsAsXYZ(
   auto merged_ptr = std::make_shared<pcl::PointCloud<pcl::PointXYZ>>(std::move(merged));
   // 先体素降采样再做统计滤波，降低 SOR 的邻域搜索成本。
   auto fused_ptr = voxelFilteredCloud(merged_ptr, fusion_voxel_leaf_size_m_);
-  fused_ptr = statisticalFilteredCloud(
+  fused_ptr = outlierFilteredCloud(
     fused_ptr,
-    enable_statistical_outlier_removal_,
-    sor_mean_k_,
-    sor_stddev_mul_thresh_);
+    outlier_filter_enabled_,
+    outlier_mean_k_,
+    outlier_stddev_mul_thresh_);
 
   pcl::toROSMsg(*fused_ptr, fused_cloud);
   fused_cloud.header = lidar_cloud.header;
@@ -276,7 +276,7 @@ bool CloudFusionNode::rangeFilterCloudAsXYZ(
   const sensor_msgs::msg::PointCloud2 & input_cloud,
   double min_range_m,
   double max_range_m,
-  const std::string & range_origin_frame_id,
+  const std::string & origin_frame,
   const char * source_name,
   sensor_msgs::msg::PointCloud2 & output_cloud)
 {
@@ -296,11 +296,11 @@ bool CloudFusionNode::rangeFilterCloudAsXYZ(
   double origin_z = 0.0;
   bool apply_range_limits = true;
 
-  if (!range_origin_frame_id.empty()) {
+  if (!origin_frame.empty()) {
     // 距离阈值应围绕真实传感器原点计算，而不是围绕输出坐标系原点计算。
     apply_range_limits = transformer_->lookupFrameOrigin(
       input_cloud.header.frame_id,
-      range_origin_frame_id,
+      origin_frame,
       input_cloud.header.stamp,
       origin_x,
       origin_y,
@@ -312,7 +312,7 @@ bool CloudFusionNode::rangeFilterCloudAsXYZ(
         2000,
         "Cannot resolve %s range origin frame '%s' in cloud frame '%s'; skipping distance limits.",
         source_name,
-        range_origin_frame_id.c_str(),
+        origin_frame.c_str(),
         input_cloud.header.frame_id.c_str());
     }
   }
@@ -346,11 +346,11 @@ bool CloudFusionNode::postprocessSingleCloudAsXYZ(
 
   auto working = rangeFilteredCloud(input_xyz, 0.0, 0.0, false, 0.0, 0.0, 0.0);
   working = voxelFilteredCloud(working, fusion_voxel_leaf_size_m_);
-  working = statisticalFilteredCloud(
+  working = outlierFilteredCloud(
     working,
-    enable_statistical_outlier_removal_,
-    sor_mean_k_,
-    sor_stddev_mul_thresh_);
+    outlier_filter_enabled_,
+    outlier_mean_k_,
+    outlier_stddev_mul_thresh_);
 
   pcl::toROSMsg(*working, output_cloud);
   output_cloud.header = input_cloud.header;
@@ -429,11 +429,11 @@ void CloudFusionNode::lidarCloudCallback(sensor_msgs::msg::PointCloud2::ConstSha
 
   fused_cloud_pub_->publish(output_cloud);
   ++fused_published_count_;
-  if (statistics_log_period_sec_ > 0.0) {
+  if (stats_log_period_sec_ > 0.0) {
     RCLCPP_INFO_THROTTLE(
       get_logger(),
       *get_clock(),
-      std::max(1, static_cast<int>(statistics_log_period_sec_ * 1000.0)),
+      std::max(1, static_cast<int>(stats_log_period_sec_ * 1000.0)),
       "融合统计: lidar=%llu camera=%llu published=%llu unmatched_lidar=%llu output_points=%u",
       static_cast<unsigned long long>(lidar_received_count_),
       static_cast<unsigned long long>(camera_received_count_),

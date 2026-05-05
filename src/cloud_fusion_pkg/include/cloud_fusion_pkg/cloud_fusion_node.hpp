@@ -58,7 +58,7 @@ private:
     const sensor_msgs::msg::PointCloud2 & input_cloud,
     double min_range_m,
     double max_range_m,
-    const std::string & range_origin_frame_id,
+    const std::string & origin_frame,
     const char * source_name,
     sensor_msgs::msg::PointCloud2 & output_cloud);
 
@@ -100,10 +100,10 @@ private:
   std::string lidar_range_origin_frame_id_;
   std::string camera_range_origin_frame_id_;
   double fusion_voxel_leaf_size_m_;
-  bool enable_statistical_outlier_removal_;
-  int sor_mean_k_;
-  double sor_stddev_mul_thresh_;
-  double statistics_log_period_sec_;
+  bool outlier_filter_enabled_;
+  int outlier_mean_k_;
+  double outlier_stddev_mul_thresh_;
+  double stats_log_period_sec_;
   u64 lidar_received_count_;
   u64 camera_received_count_;
   u64 fused_published_count_;

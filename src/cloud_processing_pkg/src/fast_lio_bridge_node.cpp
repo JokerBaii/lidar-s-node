@@ -95,12 +95,12 @@ FastLioBridgeNode::FastLioBridgeNode(const rclcpp::NodeOptions &options)
   min_range_m_ = declare_parameter<double>("min_range_m", 0.1);
   max_range_m_ = declare_parameter<double>("max_range_m", 120.0);
   voxel_leaf_size_m_ = declare_parameter<double>("voxel_leaf_size_m", 0.08);
-  enable_statistical_outlier_removal_ =
+  outlier_filter_enabled_ =
       declare_parameter<bool>("enable_statistical_outlier_removal", true);
-  sor_mean_k_ = declare_parameter<int>("sor_mean_k", 16);
-  sor_stddev_mul_thresh_ =
+  outlier_mean_k_ = declare_parameter<int>("sor_mean_k", 16);
+  outlier_stddev_mul_thresh_ =
       declare_parameter<double>("sor_stddev_mul_thresh", 1.0);
-  statistics_log_period_sec_ =
+  stats_log_period_sec_ =
       declare_parameter<double>("statistics_log_period_sec", 5.0);
 
   min_range_m_ = std::max(0.0, min_range_m_);
@@ -109,9 +109,9 @@ FastLioBridgeNode::FastLioBridgeNode(const rclcpp::NodeOptions &options)
     max_range_m_ = 0.0;
   }
   voxel_leaf_size_m_ = std::max(0.0, voxel_leaf_size_m_);
-  sor_mean_k_ = std::max(3, sor_mean_k_);
-  sor_stddev_mul_thresh_ = std::max(0.1, sor_stddev_mul_thresh_);
-  statistics_log_period_sec_ = std::max(0.0, statistics_log_period_sec_);
+  outlier_mean_k_ = std::max(3, outlier_mean_k_);
+  outlier_stddev_mul_thresh_ = std::max(0.1, outlier_stddev_mul_thresh_);
+  stats_log_period_sec_ = std::max(0.0, stats_log_period_sec_);
 
   if (!output_frame_id_.empty() || !range_origin_frame_id_.empty()) {
     tf_buffer_ = std::make_unique<tf2_ros::Buffer>(get_clock());
@@ -148,8 +148,8 @@ FastLioBridgeNode::FastLioBridgeNode(const rclcpp::NodeOptions &options)
       enable_filtering_ ? "true" : "false", min_range_m_, max_range_m_,
       range_origin_frame_id_.empty() ? "<cloud_origin>" : range_origin_frame_id_.c_str(),
       voxel_leaf_size_m_,
-      enable_statistical_outlier_removal_ ? "true" : "false", sor_mean_k_,
-      sor_stddev_mul_thresh_);
+      outlier_filter_enabled_ ? "true" : "false", outlier_mean_k_,
+      outlier_stddev_mul_thresh_);
 }
 
 const sensor_msgs::msg::PointCloud2 *FastLioBridgeNode::outputCloud(
@@ -259,14 +259,14 @@ bool FastLioBridgeNode::preprocessCloud(
     working = downsampled;
   }
 
-  if (enable_statistical_outlier_removal_ &&
-      working->size() > static_cast<std::size_t>(sor_mean_k_)) {
+  if (outlier_filter_enabled_ &&
+      working->size() > static_cast<std::size_t>(outlier_mean_k_)) {
     auto denoised = std::make_shared<pcl::PointCloud<pcl::PointXYZ>>();
-    pcl::StatisticalOutlierRemoval<pcl::PointXYZ> sor_filter;
-    sor_filter.setInputCloud(working);
-    sor_filter.setMeanK(sor_mean_k_);
-    sor_filter.setStddevMulThresh(sor_stddev_mul_thresh_);
-    sor_filter.filter(*denoised);
+    pcl::StatisticalOutlierRemoval<pcl::PointXYZ> outlier_filter;
+    outlier_filter.setInputCloud(working);
+    outlier_filter.setMeanK(outlier_mean_k_);
+    outlier_filter.setStddevMulThresh(outlier_stddev_mul_thresh_);
+    outlier_filter.filter(*denoised);
     denoised->is_dense = false;
     working = denoised;
   }
@@ -293,10 +293,10 @@ void FastLioBridgeNode::cloudCallback(
     return;
   }
 
-  if (statistics_log_period_sec_ > 0.0) {
+  if (stats_log_period_sec_ > 0.0) {
     RCLCPP_INFO_THROTTLE(
         get_logger(), *get_clock(),
-        std::max(1, static_cast<int>(statistics_log_period_sec_ * 1000.0)),
+        std::max(1, static_cast<int>(stats_log_period_sec_ * 1000.0)),
         "FAST-LIO 桥接统计: in=%u out=%u received=%llu published=%llu dropped=%llu",
         msg->width * msg->height, cloud->width * cloud->height,
         static_cast<unsigned long long>(received_cloud_count_),

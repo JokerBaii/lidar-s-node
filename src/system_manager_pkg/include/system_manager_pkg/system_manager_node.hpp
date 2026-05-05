@@ -67,7 +67,7 @@ private:
     const std::shared_ptr<SaveMap::Request> request,
     std::shared_ptr<SaveMap::Response> response);
 
-  /**
+  /**g
    * @brief 处理系统重置请求。
    */
   void handleResetSystem(
@@ -90,7 +90,7 @@ private:
   /**
    * @brief 在后台线程执行建模 action。
    */
-  void handleBuildModelAccepted(const std::shared_ptr<GoalHandleBuildModel> goal_handle);
+  void handleBuildAccepted(const std::shared_ptr<GoalHandleBuildModel> goal_handle);
 
   /**
    * @brief 执行建模 action 的阶段进度和产物写入。
@@ -115,7 +115,7 @@ private:
    *
    * 调用方必须已经持有 state_mutex_。
    */
-  void appendStateHistoryLocked(const std::string & state, const std::string & message);
+  void appendHistoryLocked(const std::string & state, const std::string & message);
 
   /**
    * @brief 清理地图名或模型名中的危险字符。
@@ -144,7 +144,7 @@ private:
   rclcpp::Service<StopMapping>::SharedPtr stop_mapping_srv_;
   rclcpp::Service<SaveMap>::SharedPtr save_map_srv_;
   rclcpp::Service<ResetSystem>::SharedPtr reset_system_srv_;
-  rclcpp_action::Server<BuildModel>::SharedPtr build_model_action_server_;
+  rclcpp_action::Server<BuildModel>::SharedPtr build_model_server_;
 
   mutable std::mutex state_mutex_;
   std::string state_;

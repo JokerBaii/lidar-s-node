@@ -40,7 +40,7 @@ bool validHandshakeResponse(const std::vector<u8> & response_bytes)
     lower.find("connection:") != std::string::npos;
 }
 
-bool hasHttpHeaderTerminator(const std::vector<u8> & response_bytes)
+bool hasHttpHeaderEnd(const std::vector<u8> & response_bytes)
 {
   constexpr std::array<u8, 4> kTerminator {{'\r', '\n', '\r', '\n'}};
   return std::search(
@@ -101,12 +101,12 @@ bool WebSocketSender::sendHandshake()
       break;
     }
     response.insert(response.end(), chunk.begin(), chunk.end());
-    if (hasHttpHeaderTerminator(response)) {
+    if (hasHttpHeaderEnd(response)) {
       break;
     }
   }
 
-  handshake_sent_ = hasHttpHeaderTerminator(response) && validHandshakeResponse(response);
+  handshake_sent_ = hasHttpHeaderEnd(response) && validHandshakeResponse(response);
   if (!handshake_sent_) {
     tcp_sender_.close();
   }

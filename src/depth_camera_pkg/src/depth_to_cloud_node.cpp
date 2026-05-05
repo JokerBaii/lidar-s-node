@@ -89,11 +89,10 @@ DepthToCloudNode::DepthToCloudNode(const rclcpp::NodeOptions & options)
   max_depth_m_ = declare_parameter<double>("max_depth_m", 5.0);
   depth_scale_ = declare_parameter<double>("depth_scale", 0.001);
   pixel_step_ = declare_parameter<int>("pixel_step", 1);
-  const auto max_points_param = declare_parameter<int>("max_points_per_cloud", 250000);
-  max_points_per_cloud_ =
-    static_cast<std::size_t>(std::max<i64>(0, max_points_param));
+  const auto max_points_cfg = declare_parameter<int>("max_points_per_cloud", 250000);
+  max_cloud_points_ = static_cast<std::size_t>(std::max<i64>(0, max_points_cfg));
   max_camera_info_age_sec_ = declare_parameter<double>("max_camera_info_age_sec", 5.0);
-  statistics_log_period_sec_ = declare_parameter<double>("statistics_log_period_sec", 5.0);
+  stats_log_period_sec_ = declare_parameter<double>("statistics_log_period_sec", 5.0);
 
   publish_cloud_ = declare_parameter<bool>("publish_cloud", true);
 
@@ -111,7 +110,7 @@ DepthToCloudNode::DepthToCloudNode(const rclcpp::NodeOptions & options)
   }
   pixel_step_ = std::max(1, pixel_step_);
   max_camera_info_age_sec_ = std::max(0.0, max_camera_info_age_sec_);
-  statistics_log_period_sec_ = std::max(0.0, statistics_log_period_sec_);
+  stats_log_period_sec_ = std::max(0.0, stats_log_period_sec_);
 
   auto qos = rclcpp::SensorDataQoS();
 
@@ -140,7 +139,7 @@ DepthToCloudNode::DepthToCloudNode(const rclcpp::NodeOptions & options)
     min_depth_m_,
     max_depth_m_,
     pixel_step_,
-    max_points_per_cloud_);
+    max_cloud_points_);
 }
 
 void DepthToCloudNode::cameraInfoCallback(
@@ -215,14 +214,14 @@ bool DepthToCloudNode::getDepthValue(
 int DepthToCloudNode::effectivePixelStep(u32 width, u32 height) const
 {
   int step = std::max(1, pixel_step_);
-  if (max_points_per_cloud_ == 0U || width == 0U || height == 0U) {
+  if (max_cloud_points_ == 0U || width == 0U || height == 0U) {
     return step;
   }
 
   // 在用户配置的采样步长基础上继续放大步长，保证单帧点数不会超过发送/融合预算。
   while (true) {
     const auto [cols, rows] = countSampleGrid(width, height, step);
-    if (cols * rows <= max_points_per_cloud_) {
+    if (cols * rows <= max_cloud_points_) {
       return step;
     }
     ++step;
@@ -296,9 +295,9 @@ void DepthToCloudNode::depthImageCallback(
   }
 
   const int step = effectivePixelStep(msg->width, msg->height);
-  std::size_t valid_point_count = 0;
+  std::size_t valid_points = 0;
   std::size_t invalid_count = 0;
-  std::size_t range_rejected_count = 0;
+  std::size_t range_drops = 0;
 
   // 第一遍只统计有效点数，用准确尺寸初始化 PointCloud2，避免写入时反复扩容。
   for (int v = 0; v < static_cast<int>(msg->height); v += step) {
@@ -316,11 +315,11 @@ void DepthToCloudNode::depthImageCallback(
       }
 
       if (z < min_depth_m_ || z > max_depth_m_) {
-        ++range_rejected_count;
+        ++range_drops;
         continue;
       }
 
-      ++valid_point_count;
+      ++valid_points;
     }
   }
 
@@ -334,11 +333,11 @@ void DepthToCloudNode::depthImageCallback(
   }
 
   cloud.height = 1;
-  cloud.width = static_cast<u32>(valid_point_count);
+  cloud.width = static_cast<u32>(valid_points);
 
   sensor_msgs::PointCloud2Modifier modifier(cloud);
   modifier.setPointCloud2FieldsByString(1, "xyz");
-  modifier.resize(valid_point_count);
+  modifier.resize(valid_points);
   cloud.is_dense = false;
 
   sensor_msgs::PointCloud2Iterator<float> iter_x(cloud, "x");
@@ -375,15 +374,15 @@ void DepthToCloudNode::depthImageCallback(
     }
   }
 
-  if (statistics_log_period_sec_ > 0.0) {
+  if (stats_log_period_sec_ > 0.0) {
     RCLCPP_INFO_THROTTLE(
       get_logger(),
       *get_clock(),
-      std::max(1, static_cast<int>(statistics_log_period_sec_ * 1000.0)),
+      std::max(1, static_cast<int>(stats_log_period_sec_ * 1000.0)),
       "深度点云统计: valid=%zu invalid=%zu range_rejected=%zu stride=%d frame='%s'",
-      valid_point_count,
+      valid_points,
       invalid_count,
-      range_rejected_count,
+      range_drops,
       step,
       cloud.header.frame_id.c_str());
   }

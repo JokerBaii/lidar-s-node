@@ -77,10 +77,10 @@ private:
   double min_range_m_;
   double max_range_m_;
   double voxel_leaf_size_m_;
-  bool enable_statistical_outlier_removal_;
-  int sor_mean_k_;
-  double sor_stddev_mul_thresh_;
-  double statistics_log_period_sec_;
+  bool outlier_filter_enabled_;
+  int outlier_mean_k_;
+  double outlier_stddev_mul_thresh_;
+  double stats_log_period_sec_;
   u64 received_cloud_count_;
   u64 published_cloud_count_;
   u64 dropped_cloud_count_;

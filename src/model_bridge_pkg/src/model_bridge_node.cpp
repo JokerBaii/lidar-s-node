@@ -31,7 +31,7 @@ ModelBridgeNode::ModelBridgeNode(const rclcpp::NodeOptions & options)
   max_send_rate_hz_(declare_parameter<double>("max_send_rate_hz", 10.0)),
   max_packet_bytes_(static_cast<std::size_t>(
     std::max<i64>(0, declare_parameter<int>("max_packet_bytes", 20000000)))),
-  statistics_log_period_sec_(declare_parameter<double>("statistics_log_period_sec", 5.0)),
+  stats_log_period_sec_(declare_parameter<double>("statistics_log_period_sec", 5.0)),
   last_send_time_(0, 0, get_clock()->get_clock_type()),
   sent_packets_(0),
   failed_packets_(0),
@@ -51,7 +51,7 @@ ModelBridgeNode::ModelBridgeNode(const rclcpp::NodeOptions & options)
     RCLCPP_WARN(get_logger(), "max_send_rate_hz < 0，已关闭发送限速。");
     max_send_rate_hz_ = 0.0;
   }
-  statistics_log_period_sec_ = std::max(0.0, statistics_log_period_sec_);
+  stats_log_period_sec_ = std::max(0.0, stats_log_period_sec_);
 
   const auto target_host = declare_parameter<std::string>("target_host", "127.0.0.1");
   const auto tcp_port = static_cast<u16>(declare_parameter<int>("tcp_port", 9000));
@@ -180,11 +180,11 @@ void ModelBridgeNode::sendPacket(const std::vector<u8> & packet)
   }
 
   ++sent_packets_;
-  if (statistics_log_period_sec_ > 0.0) {
+  if (stats_log_period_sec_ > 0.0) {
     RCLCPP_INFO_THROTTLE(
       get_logger(),
       *get_clock(),
-      std::max(1, static_cast<int>(statistics_log_period_sec_ * 1000.0)),
+      std::max(1, static_cast<int>(stats_log_period_sec_ * 1000.0)),
       "模型桥发送统计: sent=%llu failed=%llu rate_limited=%llu last_packet=%zu bytes protocol='%s'",
       static_cast<unsigned long long>(sent_packets_),
       static_cast<unsigned long long>(failed_packets_),

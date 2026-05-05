@@ -58,7 +58,7 @@ private:
   std::string raw_cloud_type_;
   double max_send_rate_hz_;
   std::size_t max_packet_bytes_;
-  double statistics_log_period_sec_;
+  double stats_log_period_sec_;
   rclcpp::Time last_send_time_;
   u64 sent_packets_;
   u64 failed_packets_;
