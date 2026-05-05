@@ -142,31 +142,31 @@ private:
   std::string currentWallTimeString() const;
 
 
-  rclcpp::Publisher<robot_interfaces::msg::SystemState>::SharedPtr state_pub_;
-  rclcpp::TimerBase::SharedPtr state_timer_;
-  rclcpp::Service<StartMapping>::SharedPtr start_mapping_srv_;
-  rclcpp::Service<StopMapping>::SharedPtr stop_mapping_srv_;
-  rclcpp::Service<SaveMap>::SharedPtr save_map_srv_;
-  rclcpp::Service<ResetSystem>::SharedPtr reset_system_srv_;
-  rclcpp_action::Server<BuildModel>::SharedPtr build_model_server_;
+  rclcpp::Publisher<robot_interfaces::msg::SystemState>::SharedPtr state_pub_;  ///< 系统状态发布器。
+  rclcpp::TimerBase::SharedPtr state_timer_;  ///< 周期发布系统状态的定时器。
+  rclcpp::Service<StartMapping>::SharedPtr start_mapping_srv_;  ///< 开始建图服务。
+  rclcpp::Service<StopMapping>::SharedPtr stop_mapping_srv_;  ///< 停止建图服务。
+  rclcpp::Service<SaveMap>::SharedPtr save_map_srv_;  ///< 保存地图服务。
+  rclcpp::Service<ResetSystem>::SharedPtr reset_system_srv_;  ///< 系统重置服务。
+  rclcpp_action::Server<BuildModel>::SharedPtr build_model_server_;  ///< 建模 action 服务端。
 
-  mutable std::mutex state_mutex_;
-  std::string state_;
-  std::string message_;
-  std::string active_map_name_;
-  std::vector<std::string> state_history_;
-  float progress_;
-  bool mapping_active_;
-  bool building_model_;
-  std::atomic_bool shutdown_requested_;
-  std::mutex build_thread_mutex_;
-  std::thread build_thread_;
+  mutable std::mutex state_mutex_;  ///< 保护状态字段和历史记录的互斥锁。
+  std::string state_;  ///< 当前系统状态名称。
+  std::string message_;  ///< 当前状态的描述消息。
+  std::string active_map_name_;  ///< 当前建图任务使用的地图名称。
+  std::vector<std::string> state_history_;  ///< 有界保存的状态变化历史。
+  float progress_;  ///< 当前任务进度，范围为 0 到 1。
+  bool mapping_active_;  ///< 建图流程是否处于运行状态。
+  bool building_model_;  ///< 建模 action 是否正在执行。
+  std::atomic_bool shutdown_requested_;  ///< 节点析构时通知后台线程退出的标志。
+  std::mutex build_thread_mutex_;  ///< 保护建模后台线程对象的互斥锁。
+  std::thread build_thread_;  ///< 执行建模 action 的后台线程。
 
-  std::string map_directory_;
-  std::string cache_directory_;
-  std::string default_map_format_;
-  std::size_t state_history_limit_;
-  double model_build_duration_sec_;
+  std::string map_directory_;  ///< 默认地图输出目录。
+  std::string cache_directory_;  ///< 运行缓存目录。
+  std::string default_map_format_;  ///< 默认地图保存格式。
+  std::size_t state_history_limit_;  ///< 状态历史最大保留条数。
+  double model_build_duration_sec_;  ///< 模拟建模流程持续时间，单位秒。
 };
 
 }  // namespace system_manager_pkg

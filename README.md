@@ -430,4 +430,24 @@ ros2 topic echo /system/state
 - 已完成 `cloud_fusion_pkg/cloud_fusion_node`，用于基础点云对齐和融合。
 - 已完成 `model_bridge_pkg/model_bridge_node`，用于 TCP/WebSocket/log 模式发送建模点云。
 - 已完成 `system_manager_pkg/system_manager_node`，用于状态发布、建图服务和建模 action。
-- 已补齐 `mapping_bringup` 和 `sensor_bringup` 的常用启动入口。
+- 已补齐 `mapping_bringup` 和 `sensor_bringup` 的常用启动入口。  
+## 注意事项
+所有的tf_yaml文件在融合必须要得到精确值再进行试验  
+
+```yaml
+x: 相机相对 base_link 或雷达的前后距离，单位 m
+y: 左右距离，单位 m
+z: 上下高度，单位 m
+roll: 绕 x 轴旋转，单位 rad
+pitch: 绕 y 轴旋转，单位 rad
+yaw: 绕 z 轴旋转，单位 rad
+```
+比如相机在车体前方 10 cm、上方 15 cm，可以先粗填：  
+```yaml
+x: 0.10
+y: 0.0
+z: 0.15
+roll: 0.0
+pitch: 0.0
+yaw: 0.0
+```

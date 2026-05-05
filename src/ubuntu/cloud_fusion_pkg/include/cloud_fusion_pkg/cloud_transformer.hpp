@@ -46,9 +46,9 @@ public:
     double & z);
 
 private:
-  rclcpp::Node & node_;
-  std::unique_ptr<tf2_ros::Buffer> tf_buffer_;
-  std::unique_ptr<tf2_ros::TransformListener> tf_listener_;
+  rclcpp::Node & node_;  ///< 复用的 ROS 节点引用，用于时钟、日志和参数上下文。
+  std::unique_ptr<tf2_ros::Buffer> tf_buffer_;  ///< TF 查询缓存。
+  std::unique_ptr<tf2_ros::TransformListener> tf_listener_;  ///< TF 监听器。
 };
 
 }  // namespace cloud_fusion_pkg

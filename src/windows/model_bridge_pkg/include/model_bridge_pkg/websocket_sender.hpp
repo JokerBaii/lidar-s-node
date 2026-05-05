@@ -49,11 +49,11 @@ private:
    */
   std::vector<u8> buildBinaryFrame(const std::vector<u8> & payload) const;
 
-  TcpSender tcp_sender_;
-  std::string host_;
-  u16 port_;
-  std::string path_;
-  bool handshake_sent_;
+  TcpSender tcp_sender_;  ///< 底层 TCP 发送器。
+  std::string host_;  ///< 目标 WebSocket 主机地址。
+  u16 port_;  ///< 目标 WebSocket 端口。
+  std::string path_;  ///< WebSocket 请求路径。
+  bool handshake_sent_;  ///< 是否已完成 HTTP Upgrade 握手。
 };
 
 }  // namespace model_bridge_pkg

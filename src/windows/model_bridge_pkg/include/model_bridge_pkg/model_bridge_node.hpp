@@ -65,30 +65,30 @@ private:
    */
   bool sendPacketNow(const std::vector<u8> & packet);
 
-  rclcpp::Subscription<robot_interfaces::msg::ModelCloud>::SharedPtr model_cloud_sub_;
-  rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr raw_cloud_sub_;
+  rclcpp::Subscription<robot_interfaces::msg::ModelCloud>::SharedPtr model_cloud_sub_;  ///< ModelCloud 订阅器。
+  rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr raw_cloud_sub_;  ///< 备用 PointCloud2 订阅器。
 
-  TcpSender tcp_sender_;
-  WebSocketSender websocket_sender_;
+  TcpSender tcp_sender_;  ///< TCP 协议发送器。
+  WebSocketSender websocket_sender_;  ///< WebSocket 协议发送器。
 
-  std::string protocol_;
-  std::string raw_cloud_type_;
-  double max_send_rate_hz_;
-  std::size_t max_packet_bytes_;
-  std::size_t send_queue_max_packets_;
-  double stats_log_period_sec_;
-  rclcpp::Time last_send_time_;
-  std::atomic<u64> sent_packets_;
-  std::atomic<u64> failed_packets_;
-  std::atomic<u64> rate_limited_packets_;
-  std::atomic<u64> queued_packets_;
-  std::atomic<u64> queue_dropped_packets_;
-  std::atomic<u32> raw_cloud_id_;
-  std::mutex send_queue_mutex_;
-  std::condition_variable send_queue_cv_;
-  std::deque<std::vector<u8>> send_queue_;
-  bool send_worker_stop_;
-  std::thread send_thread_;
+  std::string protocol_;  ///< 当前发送协议名称。
+  std::string raw_cloud_type_;  ///< 备用点云包装为 ModelCloud 时使用的类型标识。
+  double max_send_rate_hz_;  ///< 最大发送频率，单位 Hz，0 表示不限速。
+  std::size_t max_packet_bytes_;  ///< 单个序列化数据包允许的最大字节数，0 表示不限制。
+  std::size_t send_queue_max_packets_;  ///< 后台发送队列最大包数。
+  double stats_log_period_sec_;  ///< 统计日志输出周期，单位秒。
+  rclcpp::Time last_send_time_;  ///< 最近一次允许进入发送流程的时间。
+  std::atomic<u64> sent_packets_;  ///< 已成功发送的数据包数。
+  std::atomic<u64> failed_packets_;  ///< 发送失败或被大小限制丢弃的数据包数。
+  std::atomic<u64> rate_limited_packets_;  ///< 因发送限速丢弃的数据包数。
+  std::atomic<u64> queued_packets_;  ///< 已进入后台发送队列的数据包数。
+  std::atomic<u64> queue_dropped_packets_;  ///< 队列满时丢弃的旧数据包数。
+  std::atomic<u32> raw_cloud_id_;  ///< 备用 PointCloud2 包装消息的自增编号。
+  std::mutex send_queue_mutex_;  ///< 保护后台发送队列的互斥锁。
+  std::condition_variable send_queue_cv_;  ///< 通知后台线程有待发送数据的条件变量。
+  std::deque<std::vector<u8>> send_queue_;  ///< 后台发送队列。
+  bool send_worker_stop_;  ///< 请求后台发送线程退出的标志。
+  std::thread send_thread_;  ///< 后台发送线程。
 };
 
 }  // namespace model_bridge_pkg

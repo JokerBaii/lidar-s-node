@@ -28,7 +28,7 @@ public:
   bool isWithinTolerance(const rclcpp::Time & lhs, const rclcpp::Time & rhs) const;
 
 private:
-  rclcpp::Duration max_interval_;
+  rclcpp::Duration max_interval_;  ///< 两帧数据允许匹配的最大时间差。
 };
 
 }  // namespace cloud_fusion_pkg

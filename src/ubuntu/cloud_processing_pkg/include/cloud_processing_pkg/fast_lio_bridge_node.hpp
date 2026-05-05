@@ -67,29 +67,29 @@ private:
     double & origin_x, double & origin_y,
     double & origin_z);
 
-  rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr cloud_sub_;
-  rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr cloud_pub_;
+  rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr cloud_sub_;  ///< FAST-LIO2 点云订阅器。
+  rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr cloud_pub_;  ///< 工程内部点云发布器。
   rclcpp::Publisher<robot_interfaces::msg::ModelCloud>::SharedPtr
-    model_cloud_pub_;
-  std::unique_ptr<tf2_ros::Buffer> tf_buffer_;
-  std::unique_ptr<tf2_ros::TransformListener> tf_listener_;
+    model_cloud_pub_;  ///< 建模点云消息发布器。
+  std::unique_ptr<tf2_ros::Buffer> tf_buffer_;  ///< TF 查询缓存。
+  std::unique_ptr<tf2_ros::TransformListener> tf_listener_;  ///< TF 监听器。
 
-  std::string output_frame_id_;
-  std::string range_origin_frame_id_;
-  std::string cloud_type_;
-  bool publish_model_cloud_;
-  bool enable_filtering_;
-  double min_range_m_;
-  double max_range_m_;
-  double voxel_leaf_size_m_;
-  bool outlier_filter_enabled_;
-  int outlier_mean_k_;
-  double outlier_stddev_mul_thresh_;
-  double stats_log_period_sec_;
-  u64 received_cloud_count_;
-  u64 published_cloud_count_;
-  u64 dropped_cloud_count_;
-  u32 cloud_id_;
+  std::string output_frame_id_;  ///< 输出点云目标坐标系，空值表示保留输入坐标系。
+  std::string range_origin_frame_id_;  ///< 距离过滤使用的传感器原点坐标系。
+  std::string cloud_type_;  ///< 发布 ModelCloud 时写入的点云类型标识。
+  bool publish_model_cloud_;  ///< 是否额外发布 ModelCloud 建模消息。
+  bool enable_filtering_;  ///< 是否启用点云预处理过滤。
+  double min_range_m_;  ///< 距离过滤最小半径，单位米。
+  double max_range_m_;  ///< 距离过滤最大半径，单位米，0 表示不限制最大距离。
+  double voxel_leaf_size_m_;  ///< 体素降采样叶子尺寸，单位米。
+  bool outlier_filter_enabled_;  ///< 是否启用统计离群点滤波。
+  int outlier_mean_k_;  ///< SOR 邻域平均点数参数。
+  double outlier_stddev_mul_thresh_;  ///< SOR 标准差倍数阈值。
+  double stats_log_period_sec_;  ///< 统计日志输出周期，单位秒。
+  u64 received_cloud_count_;  ///< 已接收输入点云帧数。
+  u64 published_cloud_count_;  ///< 已发布输出点云帧数。
+  u64 dropped_cloud_count_;  ///< 因转换或 TF 失败丢弃的点云帧数。
+  u32 cloud_id_;  ///< ModelCloud 自增编号。
 };
 
 } // namespace cloud_processing_pkg

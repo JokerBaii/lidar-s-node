@@ -66,28 +66,28 @@ private:
    */
   int effectivePixelStep(u32 width, u32 height) const;
 
-  rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr depth_sub_;
-  rclcpp::Subscription<sensor_msgs::msg::CameraInfo>::SharedPtr camera_info_sub_;
-  rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr cloud_pub_;
+  rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr depth_sub_;  ///< 深度图订阅器。
+  rclcpp::Subscription<sensor_msgs::msg::CameraInfo>::SharedPtr camera_info_sub_;  ///< 相机内参订阅器。
+  rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr cloud_pub_;  ///< 点云发布器。
 
-  sensor_msgs::msg::CameraInfo latest_camera_info_;
-  bool has_camera_info_;
-  std::mutex camera_info_mutex_;
+  sensor_msgs::msg::CameraInfo latest_camera_info_;  ///< 最近一次收到的相机内参。
+  bool has_camera_info_;  ///< 是否已经收到有效相机内参。
+  std::mutex camera_info_mutex_;  ///< 保护相机内参缓存的互斥锁。
 
-  std::string camera_name_;
-  std::string depth_topic_;
-  std::string depth_info_topic_;
-  std::string output_cloud_topic_;
-  std::string output_frame_id_;
+  std::string camera_name_;  ///< 相机设备或逻辑名称。
+  std::string depth_topic_;  ///< 输入深度图话题名。
+  std::string depth_info_topic_;  ///< 输入 CameraInfo 话题名。
+  std::string output_cloud_topic_;  ///< 输出点云话题名。
+  std::string output_frame_id_;  ///< 输出点云期望坐标系，空值表示沿用输入坐标系。
 
-  double min_depth_m_;
-  double max_depth_m_;
-  double depth_scale_;
-  int pixel_step_;
-  std::size_t max_cloud_points_;
-  double max_camera_info_age_sec_;
-  double stats_log_period_sec_;
-  bool publish_cloud_;
+  double min_depth_m_;  ///< 保留点的最小深度，单位米。
+  double max_depth_m_;  ///< 保留点的最大深度，单位米。
+  double depth_scale_;  ///< 16UC1 原始深度转米的比例系数。
+  int pixel_step_;  ///< 深度图采样步长。
+  std::size_t max_cloud_points_;  ///< 单帧点云允许的最大点数，0 表示不限制。
+  double max_camera_info_age_sec_;  ///< CameraInfo 与深度图允许的最大时间差，单位秒。
+  double stats_log_period_sec_;  ///< 统计日志输出周期，单位秒。
+  bool publish_cloud_;  ///< 是否发布转换后的点云。
 };
 
 }  // namespace depth_camera_pkg

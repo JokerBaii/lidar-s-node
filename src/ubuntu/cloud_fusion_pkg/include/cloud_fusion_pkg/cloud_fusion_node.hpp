@@ -77,38 +77,38 @@ private:
    */
   void publishModelCloud(const sensor_msgs::msg::PointCloud2 & cloud);
 
-  rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr lidar_cloud_sub_;
-  rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr camera_cloud_sub_;
-  rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr fused_cloud_pub_;
-  rclcpp::Publisher<robot_interfaces::msg::ModelCloud>::SharedPtr model_cloud_pub_;
+  rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr lidar_cloud_sub_;  ///< 激光点云订阅器。
+  rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr camera_cloud_sub_;  ///< 相机点云订阅器。
+  rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr fused_cloud_pub_;  ///< 融合点云发布器。
+  rclcpp::Publisher<robot_interfaces::msg::ModelCloud>::SharedPtr model_cloud_pub_;  ///< 建模点云消息发布器。
 
-  std::unique_ptr<CloudTransformer> transformer_;
-  SyncPolicy sync_policy_;
+  std::unique_ptr<CloudTransformer> transformer_;  ///< 点云 TF 变换工具。
+  SyncPolicy sync_policy_;  ///< 激光与相机点云时间同步策略。
 
-  mutable std::mutex camera_mutex_;
-  sensor_msgs::msg::PointCloud2 latest_camera_cloud_;
-  bool has_camera_cloud_;
+  mutable std::mutex camera_mutex_;  ///< 保护相机点云快照的互斥锁。
+  sensor_msgs::msg::PointCloud2 latest_camera_cloud_;  ///< 最近一次收到的相机点云。
+  bool has_camera_cloud_;  ///< 是否已经收到可用于匹配的相机点云。
 
-  std::string output_frame_id_;
-  std::string cloud_type_;
-  bool enable_camera_fusion_;
-  bool publish_model_cloud_;
-  double lidar_min_range_m_;
-  double lidar_max_range_m_;
-  double camera_min_range_m_;
-  double camera_max_range_m_;
-  std::string lidar_range_origin_frame_id_;
-  std::string camera_range_origin_frame_id_;
-  double fusion_voxel_leaf_size_m_;
-  bool outlier_filter_enabled_;
-  int outlier_mean_k_;
-  double outlier_stddev_mul_thresh_;
-  double stats_log_period_sec_;
-  u64 lidar_received_count_;
-  u64 camera_received_count_;
-  u64 fused_published_count_;
-  u64 unmatched_lidar_count_;
-  u32 cloud_id_;
+  std::string output_frame_id_;  ///< 融合输出目标坐标系，空值表示沿用激光点云坐标系。
+  std::string cloud_type_;  ///< 发布 ModelCloud 时写入的点云类型标识。
+  bool enable_camera_fusion_;  ///< 是否启用相机点云融合。
+  bool publish_model_cloud_;  ///< 是否发布建模端 ModelCloud 消息。
+  double lidar_min_range_m_;  ///< 激光点云保留的最小距离，单位米。
+  double lidar_max_range_m_;  ///< 激光点云保留的最大距离，单位米，0 表示不限制。
+  double camera_min_range_m_;  ///< 相机点云保留的最小距离，单位米。
+  double camera_max_range_m_;  ///< 相机点云保留的最大距离，单位米，0 表示不限制。
+  std::string lidar_range_origin_frame_id_;  ///< 激光距离过滤使用的原点坐标系。
+  std::string camera_range_origin_frame_id_;  ///< 相机距离过滤使用的原点坐标系。
+  double fusion_voxel_leaf_size_m_;  ///< 融合后体素降采样叶子尺寸，单位米。
+  bool outlier_filter_enabled_;  ///< 是否启用统计离群点滤波。
+  int outlier_mean_k_;  ///< SOR 邻域平均点数参数。
+  double outlier_stddev_mul_thresh_;  ///< SOR 标准差倍数阈值。
+  double stats_log_period_sec_;  ///< 统计日志输出周期，单位秒。
+  u64 lidar_received_count_;  ///< 已接收激光点云帧数。
+  u64 camera_received_count_;  ///< 已接收相机点云帧数。
+  u64 fused_published_count_;  ///< 已发布融合点云帧数。
+  u64 unmatched_lidar_count_;  ///< 未匹配到相机点云的激光帧数。
+  u32 cloud_id_;  ///< ModelCloud 自增编号。
 };
 
 }  // namespace cloud_fusion_pkg

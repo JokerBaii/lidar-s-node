@@ -58,10 +58,10 @@ public:
   void close();
 
 private:
-  std::string host_;
-  u16 port_;
+  std::string host_;  ///< 目标主机地址。
+  u16 port_;  ///< 目标 TCP 端口。
 
-  SocketHandle socket_;
+  SocketHandle socket_;  ///< 当前 TCP socket 句柄，未连接时为无效句柄。
 };
 
 }  // namespace model_bridge_pkg
