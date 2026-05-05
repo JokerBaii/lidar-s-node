@@ -1,8 +1,10 @@
 #pragma once
 
+#include <atomic>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "rclcpp/rclcpp.hpp"
@@ -27,6 +29,8 @@ public:
    * 控制面入口。
    */
   explicit SystemManagerNode(const rclcpp::NodeOptions & options = rclcpp::NodeOptions());
+
+  ~SystemManagerNode() override;
 
 private:
   using StartMapping = robot_interfaces::srv::StartMapping;
@@ -67,7 +71,7 @@ private:
     const std::shared_ptr<SaveMap::Request> request,
     std::shared_ptr<SaveMap::Response> response);
 
-  /**g
+  /**
    * @brief 处理系统重置请求。
    */
   void handleResetSystem(
@@ -154,6 +158,9 @@ private:
   float progress_;
   bool mapping_active_;
   bool building_model_;
+  std::atomic_bool shutdown_requested_;
+  std::mutex build_thread_mutex_;
+  std::thread build_thread_;
 
   std::string map_directory_;
   std::string cache_directory_;

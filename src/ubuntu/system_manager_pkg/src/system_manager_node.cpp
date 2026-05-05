@@ -34,16 +34,70 @@ std::string nonEmptyOrDefault(const std::string & value, const std::string & fal
 
 std::string lowerCopy(std::string value)
 {
-  std::transform(value.begin(), value.end(), value.begin(), [](unsigned char c) {
-    return static_cast<char>(std::tolower(c));
-  });
+  std::transform(
+    value.begin(), value.end(), value.begin(), [](unsigned char c) {
+      return static_cast<char>(std::tolower(c));
+    });
   return value;
 }
 
 bool supportedMapFormat(const std::string & format)
 {
   return format == "pcd" || format == "ply" || format == "txt" ||
-    format == "yaml" || format == "map";
+         format == "yaml" || format == "map";
+}
+
+std::filesystem::path normalizedAbsolutePath(const std::filesystem::path & path)
+{
+  const auto absolute_path = path.is_absolute() ?
+    path :
+    std::filesystem::current_path() / path;
+  return std::filesystem::weakly_canonical(absolute_path);
+}
+
+bool pathIsStrictChildOf(
+  const std::filesystem::path & child,
+  const std::filesystem::path & parent)
+{
+  const auto child_text = child.lexically_normal().generic_string();
+  auto parent_text = parent.lexically_normal().generic_string();
+  if (parent_text.empty()) {
+    return false;
+  }
+  if (parent_text.back() != '/') {
+    parent_text.push_back('/');
+  }
+  return child_text.rfind(parent_text, 0) == 0;
+}
+
+bool validateRemovableCachePath(
+  const std::string & configured_path,
+  std::filesystem::path & cache_path,
+  std::string & error_message)
+{
+  if (configured_path.empty()) {
+    return true;
+  }
+
+  cache_path = normalizedAbsolutePath(configured_path);
+  const auto allowed_root = normalizedAbsolutePath(std::filesystem::current_path());
+  if (allowed_root.root_path() == allowed_root) {
+    error_message = "Refusing to clear cache when working directory is filesystem root.";
+    return false;
+  }
+
+  if (!pathIsStrictChildOf(cache_path, allowed_root)) {
+    error_message =
+      "Refusing to clear cache outside working directory: " + cache_path.string();
+    return false;
+  }
+
+  if (cache_path == allowed_root || cache_path.root_path() == cache_path) {
+    error_message = "Refusing to clear unsafe cache path: " + cache_path.string();
+    return false;
+  }
+
+  return true;
 }
 
 }  // namespace
@@ -55,7 +109,8 @@ SystemManagerNode::SystemManagerNode(const rclcpp::NodeOptions & options)
   active_map_name_("default_map"),
   progress_(0.0F),
   mapping_active_(false),
-  building_model_(false)
+  building_model_(false),
+  shutdown_requested_(false)
 {
   const auto state_topic =
     declare_parameter<std::string>("state_topic", "/system/state");
@@ -141,6 +196,23 @@ SystemManagerNode::SystemManagerNode(const rclcpp::NodeOptions & options)
       std::placeholders::_1));
 
   RCLCPP_INFO(get_logger(), "System manager started.");
+}
+
+SystemManagerNode::~SystemManagerNode()
+{
+  shutdown_requested_.store(true);
+
+  std::thread thread_to_join;
+  {
+    std::lock_guard<std::mutex> lock(build_thread_mutex_);
+    if (build_thread_.joinable()) {
+      thread_to_join = std::move(build_thread_);
+    }
+  }
+
+  if (thread_to_join.joinable()) {
+    thread_to_join.join();
+  }
 }
 
 void SystemManagerNode::publishState()
@@ -243,7 +315,10 @@ void SystemManagerNode::handleSaveMap(
   const std::shared_ptr<SaveMap::Request> request,
   std::shared_ptr<SaveMap::Response> response)
 {
-  const auto format = normalizeMapFormat(nonEmptyOrDefault(request->file_format, default_map_format_));
+  const auto format = normalizeMapFormat(
+    nonEmptyOrDefault(
+      request->file_format,
+      default_map_format_));
   const auto path = defaultMapPath(request->file_path, format);
   bool was_mapping_active = false;
   {
@@ -272,6 +347,15 @@ void SystemManagerNode::handleResetSystem(
   const std::shared_ptr<ResetSystem::Request> request,
   std::shared_ptr<ResetSystem::Response> response)
 {
+  {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    if (building_model_) {
+      response->success = false;
+      response->message = "Cannot reset while model building is running.";
+      return;
+    }
+  }
+
   if (request->clear_cache) {
     std::string error_message;
     if (!clearCache(error_message)) {
@@ -310,6 +394,7 @@ rclcpp_action::GoalResponse SystemManagerNode::handleBuildModelGoal(
     RCLCPP_WARN(get_logger(), "Rejecting build model goal: another build is running.");
     return rclcpp_action::GoalResponse::REJECT;
   }
+  building_model_ = true;
 
   RCLCPP_INFO(
     get_logger(),
@@ -329,8 +414,13 @@ rclcpp_action::CancelResponse SystemManagerNode::handleBuildModelCancel(
 void SystemManagerNode::handleBuildAccepted(
   const std::shared_ptr<GoalHandleBuildModel> goal_handle)
 {
+  std::lock_guard<std::mutex> lock(build_thread_mutex_);
+  if (build_thread_.joinable()) {
+    build_thread_.join();
+  }
+
   // action 执行放到独立线程，避免长时间构建过程阻塞 ROS executor。
-  std::thread{std::bind(&SystemManagerNode::executeBuildModel, this, goal_handle)}.detach();
+  build_thread_ = std::thread(&SystemManagerNode::executeBuildModel, this, goal_handle);
 }
 
 void SystemManagerNode::executeBuildModel(
@@ -358,6 +448,18 @@ void SystemManagerNode::executeBuildModel(
 
   // 这里用阶段化进度模拟建模流程，给上层 UI/调度器提供稳定的 action 行为。
   for (int step = 0; step <= total_steps; ++step) {
+    if (shutdown_requested_.load()) {
+      auto result = std::make_shared<BuildModel::Result>();
+      result->success = false;
+      result->message = "Build model interrupted by shutdown.";
+      goal_handle->abort(result);
+      {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        building_model_ = false;
+      }
+      return;
+    }
+
     if (goal_handle->is_canceling()) {
       auto result = std::make_shared<BuildModel::Result>();
       result->success = false;
@@ -388,7 +490,8 @@ void SystemManagerNode::executeBuildModel(
   std::string error_message;
   if (!goal->output_path.empty()) {
     const auto model_name = sanitizeArtifactName(goal->model_name, "model");
-    const auto path = (std::filesystem::path(goal->output_path) / (model_name + ".model.txt")).string();
+    const auto path =
+      (std::filesystem::path(goal->output_path) / (model_name + ".model.txt")).string();
     if (!writeMetadataFile(path, "model", error_message)) {
       auto result = std::make_shared<BuildModel::Result>();
       result->success = false;
@@ -432,7 +535,7 @@ std::string SystemManagerNode::defaultMapPath(
 
   const auto extension = normalizeMapFormat(format.empty() ? default_map_format_ : format);
   return (std::filesystem::path(map_directory_) /
-          (sanitizeArtifactName(map_name, "default_map") + "." + extension)).string();
+         (sanitizeArtifactName(map_name, "default_map") + "." + extension)).string();
 }
 
 bool SystemManagerNode::writeMetadataFile(
@@ -552,7 +655,11 @@ bool SystemManagerNode::clearCache(std::string & error_message) const
       return true;
     }
 
-    const std::filesystem::path cache_path(cache_directory_);
+    std::filesystem::path cache_path;
+    if (!validateRemovableCachePath(cache_directory_, cache_path, error_message)) {
+      return false;
+    }
+
     if (std::filesystem::exists(cache_path)) {
       std::filesystem::remove_all(cache_path);
     }
