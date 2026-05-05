@@ -1,0 +1,14 @@
+.git
+.cache
+.vscode
+build
+install
+log
+bags
+*.bag
+*.db3
+*.mcap
+__pycache__
+*.pyc
+*.swp
+*.tmp

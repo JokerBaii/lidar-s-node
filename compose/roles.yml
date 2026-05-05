@@ -1,0 +1,48 @@
+services:
+  fedora:
+    image: multi-sensor-mapping:humble
+    build:
+      context: ..
+      dockerfile: Containerfile
+    network_mode: host
+    privileged: true
+    ipc: host
+    environment:
+      ROLE: fedora
+      ROS_DOMAIN_ID: ${ROS_DOMAIN_ID:-10}
+      RMW_IMPLEMENTATION: ${RMW_IMPLEMENTATION:-rmw_fastrtps_cpp}
+      ROS_LOCALHOST_ONLY: ${ROS_LOCALHOST_ONLY:-0}
+    volumes:
+      - /dev:/dev
+
+  ubuntu:
+    image: multi-sensor-mapping:humble
+    build:
+      context: ..
+      dockerfile: Containerfile
+    network_mode: host
+    privileged: true
+    ipc: host
+    environment:
+      ROLE: ubuntu
+      ROS_DOMAIN_ID: ${ROS_DOMAIN_ID:-10}
+      RMW_IMPLEMENTATION: ${RMW_IMPLEMENTATION:-rmw_fastrtps_cpp}
+      ROS_LOCALHOST_ONLY: ${ROS_LOCALHOST_ONLY:-0}
+      LAUNCH_LIVOX: ${LAUNCH_LIVOX:-true}
+      LAUNCH_FASTLIO: ${LAUNCH_FASTLIO:-true}
+      FASTLIO_RVIZ: ${FASTLIO_RVIZ:-false}
+    volumes:
+      - /dev:/dev
+
+  windows:
+    image: multi-sensor-mapping:humble
+    build:
+      context: ..
+      dockerfile: Containerfile
+    network_mode: host
+    ipc: host
+    environment:
+      ROLE: windows
+      ROS_DOMAIN_ID: ${ROS_DOMAIN_ID:-10}
+      RMW_IMPLEMENTATION: ${RMW_IMPLEMENTATION:-rmw_fastrtps_cpp}
+      ROS_LOCALHOST_ONLY: ${ROS_LOCALHOST_ONLY:-0}

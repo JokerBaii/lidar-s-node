@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-WS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+WS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 strip_workspace_prefixes() {
   local var_name="$1"
@@ -39,5 +39,4 @@ set -u
 cd "$WS_DIR"
 colcon build \
   --base-paths src/ubuntu/robot_interfaces src/windows \
-  --symlink-install \
   --cmake-args -DCMAKE_EXPORT_COMPILE_COMMANDS=ON

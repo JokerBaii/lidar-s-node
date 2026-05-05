@@ -39,7 +39,13 @@ Windows 建模与可视化端
 ```text
 multi_sensor_mapping_ws/
 ├── README.md
-├── scripts/                    # 网络、时间同步、运行脚本入口
+├── Containerfile               # 统一 ROS 2 Humble 容器镜像
+├── compose/                    # 三端容器启动示例
+├── container/                  # 容器入口脚本
+├── scripts/
+│   ├── compile/                # 本机/容器内编译脚本
+│   ├── container/              # Podman/Docker 镜像和运行脚本
+│   └── ops/                    # 网络、时间同步、运行辅助脚本
 ├── src/
 │   ├── fedora/                  # Fedora 深度摄像头端源码
 │   │   ├── depth_camera_pkg/    # 深度摄像头采集与深度图转点云
@@ -59,6 +65,31 @@ multi_sensor_mapping_ws/
 ```
 
 建议提交代码时只保留 `src/`、`scripts/`、`README.md` 等源文件，`build/`、`install/`、`log/` 通常应加入 `.gitignore`。
+
+## 容器部署
+
+推荐现场使用统一容器，避免三台机器分别配置 ROS 环境。
+
+构建镜像：
+
+```bash
+./scripts/container/podman-build.sh
+```
+
+三端启动：
+
+```bash
+# Fedora 深度摄像头端
+./scripts/container/podman-run.sh fedora
+
+# Ubuntu 建图和融合端
+./scripts/container/podman-run.sh ubuntu
+
+# Windows/WSL 建模接收端
+./scripts/container/podman-run.sh windows
+```
+
+完整说明见 `docs/容器部署.md`。
 
 ## 功能包说明
 
@@ -152,7 +183,7 @@ sudo apt install -y \
 在工作空间根目录执行：
 
 ```bash
-./scripts/build_all.sh
+./scripts/compile/all.sh
 source install/setup.bash
 ```
 
@@ -160,18 +191,18 @@ source install/setup.bash
 
 ```bash
 # Fedora 深度摄像头端
-./scripts/build_fedora.sh
+./scripts/compile/fedora.sh
 
 # Ubuntu 建图和融合端
-./scripts/build_ubuntu.sh
+./scripts/compile/ubuntu.sh
 
 # Windows 建模接收端
-./scripts/build_windows.sh
+./scripts/compile/windows.sh
 
 source install/setup.bash
 ```
 
-注意：`robot_interfaces` 是共享接口包，工作区里只能保留一份。Windows 端单独编译时需要同时编译 `src/ubuntu/robot_interfaces`，已在 `scripts/build_windows.sh` 中处理。
+注意：`robot_interfaces` 是共享接口包，工作区里只能保留一份。Windows 端单独编译时需要同时编译 `src/ubuntu/robot_interfaces`，已在 `scripts/compile/windows.sh` 中处理。
 
 检查接口是否生成成功：
 
