@@ -52,9 +52,9 @@ float readFloat32(const u8 * data, bool big_endian)
 bool supportedDepthEncoding(const std::string & encoding)
 {
   return encoding == sensor_msgs::image_encodings::TYPE_16UC1 ||
-    encoding == "16UC1" ||
-    encoding == sensor_msgs::image_encodings::TYPE_32FC1 ||
-    encoding == "32FC1";
+         encoding == "16UC1" ||
+         encoding == sensor_msgs::image_encodings::TYPE_32FC1 ||
+         encoding == "32FC1";
 }
 
 std::pair<std::size_t, std::size_t> countSampleGrid(u32 width, u32 height, int step)
@@ -177,7 +177,7 @@ bool DepthToCloudNode::getDepthValue(
   const bool big_endian = image.is_bigendian != 0U;
 
   if (image.encoding == sensor_msgs::image_encodings::TYPE_16UC1 ||
-      image.encoding == "16UC1")
+    image.encoding == "16UC1")
   {
     const auto byte_offset =
       static_cast<std::size_t>(v) * image.step + static_cast<std::size_t>(u) * sizeof(u16);
@@ -196,7 +196,7 @@ bool DepthToCloudNode::getDepthValue(
   }
 
   if (image.encoding == sensor_msgs::image_encodings::TYPE_32FC1 ||
-      image.encoding == "32FC1")
+    image.encoding == "32FC1")
   {
     const auto byte_offset =
       static_cast<std::size_t>(v) * image.step + static_cast<std::size_t>(u) * sizeof(float);
@@ -326,10 +326,19 @@ void DepthToCloudNode::depthImageCallback(
   sensor_msgs::msg::PointCloud2 cloud;
   cloud.header.stamp = msg->header.stamp;
 
-  if (output_frame_id_.empty()) {
+  if (output_frame_id_.empty() || output_frame_id_ == msg->header.frame_id) {
     cloud.header.frame_id = msg->header.frame_id;
-  } else {
+  } else if (msg->header.frame_id.empty()) {
     cloud.header.frame_id = output_frame_id_;
+  } else {
+    RCLCPP_WARN_THROTTLE(
+      get_logger(),
+      *get_clock(),
+      5000,
+      "output_frame_id='%s' differs from input frame '%s'; keeping input frame because this node does not transform coordinates.",
+      output_frame_id_.c_str(),
+      msg->header.frame_id.c_str());
+    cloud.header.frame_id = msg->header.frame_id;
   }
 
   cloud.height = 1;
