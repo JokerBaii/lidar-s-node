@@ -11,9 +11,11 @@
 #include "tf2_ros/buffer.h"
 #include "tf2_ros/transform_listener.h"
 
-namespace cloud_processing_pkg {
+namespace cloud_processing_pkg
+{
 
-class FastLioBridgeNode : public rclcpp::Node {
+class FastLioBridgeNode : public rclcpp::Node
+{
 public:
   /**
    * @brief 构造 FAST-LIO2 点云桥接节点。
@@ -22,7 +24,7 @@ public:
    * 统一点云话题以及可选的 ModelCloud 建模话题。
    */
   explicit FastLioBridgeNode(
-      const rclcpp::NodeOptions &options = rclcpp::NodeOptions());
+    const rclcpp::NodeOptions & options = rclcpp::NodeOptions());
 
 private:
   /**
@@ -41,8 +43,9 @@ private:
    * @return 返回可发布点云指针；变换失败时返回 nullptr。
    */
   const sensor_msgs::msg::PointCloud2 *
-  outputCloud(const sensor_msgs::msg::PointCloud2 &input,
-              sensor_msgs::msg::PointCloud2 &transformed_cloud);
+  outputCloud(
+    const sensor_msgs::msg::PointCloud2 & input,
+    sensor_msgs::msg::PointCloud2 & transformed_cloud);
 
   /**
    * @brief 对 FAST-LIO2 点云执行可配置预处理。
@@ -52,20 +55,22 @@ private:
    *
    * @return 处理成功返回 true；无法解析点云字段时返回 false。
    */
-  bool preprocessCloud(const sensor_msgs::msg::PointCloud2 &input,
-                       sensor_msgs::msg::PointCloud2 &output);
+  bool preprocessCloud(
+    const sensor_msgs::msg::PointCloud2 & input,
+    sensor_msgs::msg::PointCloud2 & output);
 
   /**
    * @brief 解析距离过滤原点在输入点云坐标系中的位置。
    */
-  bool resolveRangeOrigin(const sensor_msgs::msg::PointCloud2 &input,
-                          double &origin_x, double &origin_y,
-                          double &origin_z);
+  bool resolveRangeOrigin(
+    const sensor_msgs::msg::PointCloud2 & input,
+    double & origin_x, double & origin_y,
+    double & origin_z);
 
   rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr cloud_sub_;
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr cloud_pub_;
   rclcpp::Publisher<robot_interfaces::msg::ModelCloud>::SharedPtr
-      model_cloud_pub_;
+    model_cloud_pub_;
   std::unique_ptr<tf2_ros::Buffer> tf_buffer_;
   std::unique_ptr<tf2_ros::TransformListener> tf_listener_;
 

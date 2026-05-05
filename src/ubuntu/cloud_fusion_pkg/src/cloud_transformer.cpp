@@ -65,10 +65,10 @@ bool CloudTransformer::lookupFrameOrigin(
     // 只需要 origin_frame 在目标帧里的平移量，用它作为距离过滤的球心。
     const auto transform =
       tf_buffer_->lookupTransform(
-        target_frame,
-        origin_frame,
-        rclcpp::Time(stamp),
-        tf2::durationFromSec(0.05));
+      target_frame,
+      origin_frame,
+      rclcpp::Time(stamp),
+      tf2::durationFromSec(0.05));
     x = transform.transform.translation.x;
     y = transform.transform.translation.y;
     z = transform.transform.translation.z;

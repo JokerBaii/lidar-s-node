@@ -27,14 +27,15 @@ namespace
 {
 
 #ifdef _WIN32
-constexpr TcpSender::SocketHandle kInvalidSocket = static_cast<TcpSender::SocketHandle>(INVALID_SOCKET);
+constexpr TcpSender::SocketHandle kInvalidSocket =
+  static_cast<TcpSender::SocketHandle>(INVALID_SOCKET);
 
 bool ensureSocketRuntime()
 {
   static const bool initialized = []() {
-    WSADATA data;
-    return WSAStartup(MAKEWORD(2, 2), &data) == 0;
-  }();
+      WSADATA data;
+      return WSAStartup(MAKEWORD(2, 2), &data) == 0;
+    }();
   return initialized;
 }
 
@@ -165,7 +166,9 @@ bool TcpSender::send(const std::vector<u8> & data)
     const auto remaining = data.size() - sent_total;
 #ifdef _WIN32
     const auto chunk_size =
-      static_cast<int>(std::min<std::size_t>(remaining, static_cast<std::size_t>(std::numeric_limits<int>::max())));
+      static_cast<int>(std::min<std::size_t>(
+        remaining,
+        static_cast<std::size_t>(std::numeric_limits<int>::max())));
     const int sent = ::send(
       static_cast<SOCKET>(socket_),
       reinterpret_cast<const char *>(data.data() + sent_total),
@@ -227,7 +230,9 @@ bool TcpSender::receiveSome(std::vector<u8> & data, std::size_t max_bytes, int t
   data.resize(max_bytes);
 #ifdef _WIN32
   const auto read_size =
-    static_cast<int>(std::min<std::size_t>(max_bytes, static_cast<std::size_t>(std::numeric_limits<int>::max())));
+    static_cast<int>(std::min<std::size_t>(
+      max_bytes,
+      static_cast<std::size_t>(std::numeric_limits<int>::max())));
   const int received =
     ::recv(static_cast<SOCKET>(socket_), reinterpret_cast<char *>(data.data()), read_size, 0);
 #else

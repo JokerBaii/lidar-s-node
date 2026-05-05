@@ -20,7 +20,9 @@ def _launch_setup(context, *args, **kwargs):
         livox_config_path = LaunchConfiguration("livox_config_path").perform(context)
         livox_config_file = LaunchConfiguration("livox_config_file").perform(context)
         if not livox_config_path:
-            livox_config_path = str(Path(get_package_share_directory("livox_ros_driver2")) / "config")
+            livox_config_path = str(
+                Path(get_package_share_directory("livox_ros_driver2")) / "config"
+            )
         livox_user_config_path = str(Path(livox_config_path) / livox_config_file)
 
         actions.append(
@@ -33,12 +35,20 @@ def _launch_setup(context, *args, **kwargs):
                     {"xfer_format": 1},
                     {"multi_topic": 0},
                     {"data_src": 0},
-                    {"publish_freq": float(LaunchConfiguration("livox_publish_freq").perform(context))},
+                    {
+                        "publish_freq": float(
+                            LaunchConfiguration("livox_publish_freq").perform(context)
+                        )
+                    },
                     {"output_data_type": 0},
                     {"frame_id": LaunchConfiguration("livox_frame_id").perform(context)},
                     {"lvx_file_path": LaunchConfiguration("livox_lvx_file_path").perform(context)},
                     {"user_config_path": livox_user_config_path},
-                    {"cmdline_input_bd_code": LaunchConfiguration("livox_broadcast_code").perform(context)},
+                    {
+                        "cmdline_input_bd_code": LaunchConfiguration(
+                            "livox_broadcast_code"
+                        ).perform(context)
+                    },
                     {"use_sim_time": use_sim_time.lower() in ("true", "1", "yes")},
                 ],
             )
