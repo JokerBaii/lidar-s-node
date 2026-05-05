@@ -13,6 +13,7 @@
 #include <memory>
 #include <sstream>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -55,6 +56,14 @@ std::filesystem::path normalizedAbsolutePath(const std::filesystem::path & path)
   return std::filesystem::weakly_canonical(absolute_path);
 }
 
+std::filesystem::path absoluteLexicallyNormalPath(const std::filesystem::path & path)
+{
+  const auto absolute_path = path.is_absolute() ?
+    path :
+    std::filesystem::current_path() / path;
+  return absolute_path.lexically_normal();
+}
+
 bool pathIsStrictChildOf(
   const std::filesystem::path & child,
   const std::filesystem::path & parent)
@@ -70,6 +79,43 @@ bool pathIsStrictChildOf(
   return child_text.rfind(parent_text, 0) == 0;
 }
 
+bool validateNoSymlinkComponentUnderRoot(
+  const std::filesystem::path & root,
+  const std::filesystem::path & child,
+  std::string & error_message)
+{
+  auto relative_path = child.lexically_relative(root);
+  if (relative_path.empty()) {
+    error_message = "Refusing to clear cache path outside working directory: " + child.string();
+    return false;
+  }
+
+  std::filesystem::path current = root;
+  for (const auto & component : relative_path) {
+    if (component.empty() || component == ".") {
+      continue;
+    }
+
+    current /= component;
+
+    std::error_code status_error;
+    const auto status = std::filesystem::symlink_status(current, status_error);
+    if (status.type() == std::filesystem::file_type::not_found) {
+      break;
+    }
+    if (status_error) {
+      error_message = "Failed to inspect cache path component: " + current.string();
+      return false;
+    }
+    if (std::filesystem::is_symlink(status)) {
+      error_message = "Refusing to clear symlinked cache path: " + current.string();
+      return false;
+    }
+  }
+
+  return true;
+}
+
 bool validateRemovableCachePath(
   const std::string & configured_path,
   std::filesystem::path & cache_path,
@@ -79,7 +125,7 @@ bool validateRemovableCachePath(
     return true;
   }
 
-  cache_path = normalizedAbsolutePath(configured_path);
+  cache_path = absoluteLexicallyNormalPath(configured_path);
   const auto allowed_root = normalizedAbsolutePath(std::filesystem::current_path());
   if (allowed_root.root_path() == allowed_root) {
     error_message = "Refusing to clear cache when working directory is filesystem root.";
@@ -94,6 +140,25 @@ bool validateRemovableCachePath(
 
   if (cache_path == allowed_root || cache_path.root_path() == cache_path) {
     error_message = "Refusing to clear unsafe cache path: " + cache_path.string();
+    return false;
+  }
+
+  if (!validateNoSymlinkComponentUnderRoot(allowed_root, cache_path, error_message)) {
+    return false;
+  }
+
+  const auto resolved_cache_path = normalizedAbsolutePath(cache_path);
+  if (!pathIsStrictChildOf(resolved_cache_path, allowed_root)) {
+    error_message =
+      "Refusing to clear cache resolving outside working directory: " +
+      resolved_cache_path.string();
+    return false;
+  }
+
+  if (resolved_cache_path == allowed_root ||
+    resolved_cache_path.root_path() == resolved_cache_path)
+  {
+    error_message = "Refusing to clear unsafe cache path: " + resolved_cache_path.string();
     return false;
   }
 
