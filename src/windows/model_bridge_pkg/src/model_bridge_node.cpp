@@ -18,9 +18,10 @@ namespace
 
 std::string lowerCopy(std::string value)
 {
-  std::transform(value.begin(), value.end(), value.begin(), [](unsigned char c) {
-    return static_cast<char>(std::tolower(c));
-  });
+  std::transform(
+    value.begin(), value.end(), value.begin(), [](unsigned char c) {
+      return static_cast<char>(std::tolower(c));
+    });
   return value;
 }
 
@@ -30,13 +31,18 @@ ModelBridgeNode::ModelBridgeNode(const rclcpp::NodeOptions & options)
 : Node("model_bridge_node", options),
   max_send_rate_hz_(declare_parameter<double>("max_send_rate_hz", 10.0)),
   max_packet_bytes_(static_cast<std::size_t>(
-    std::max<i64>(0, declare_parameter<int>("max_packet_bytes", 20000000)))),
+      std::max<i64>(0, declare_parameter<int>("max_packet_bytes", 20000000)))),
+  send_queue_max_packets_(static_cast<std::size_t>(
+      std::max<i64>(1, declare_parameter<int>("send_queue_max_packets", 2)))),
   stats_log_period_sec_(declare_parameter<double>("statistics_log_period_sec", 5.0)),
   last_send_time_(0, 0, get_clock()->get_clock_type()),
   sent_packets_(0),
   failed_packets_(0),
   rate_limited_packets_(0),
-  raw_cloud_id_(0)
+  queued_packets_(0),
+  queue_dropped_packets_(0),
+  raw_cloud_id_(0),
+  send_worker_stop_(false)
 {
   const auto input_model_cloud_topic =
     declare_parameter<std::string>("input_model_cloud_topic", "/model/cloud");
@@ -75,6 +81,8 @@ ModelBridgeNode::ModelBridgeNode(const rclcpp::NodeOptions & options)
       std::bind(&ModelBridgeNode::rawCloudCallback, this, std::placeholders::_1));
   }
 
+  send_thread_ = std::thread(&ModelBridgeNode::sendWorkerLoop, this);
+
   RCLCPP_INFO(
     get_logger(),
     "Model bridge started: input='%s', protocol='%s', host='%s'",
@@ -83,9 +91,24 @@ ModelBridgeNode::ModelBridgeNode(const rclcpp::NodeOptions & options)
     target_host.c_str());
   RCLCPP_INFO(
     get_logger(),
-    "max_send_rate_hz=%.3f, max_packet_bytes=%zu",
+    "max_send_rate_hz=%.3f, max_packet_bytes=%zu, send_queue_max_packets=%zu",
     max_send_rate_hz_,
-    max_packet_bytes_);
+    max_packet_bytes_,
+    send_queue_max_packets_);
+}
+
+ModelBridgeNode::~ModelBridgeNode()
+{
+  {
+    std::lock_guard<std::mutex> lock(send_queue_mutex_);
+    send_worker_stop_ = true;
+    send_queue_.clear();
+  }
+  send_queue_cv_.notify_one();
+
+  if (send_thread_.joinable()) {
+    send_thread_.join();
+  }
 }
 
 bool ModelBridgeNode::shouldSend()
@@ -97,7 +120,7 @@ bool ModelBridgeNode::shouldSend()
   const auto now = get_clock()->now();
   // 限速按成功进入发送流程的时间计算，避免高频点云把网络线程持续占满。
   if (last_send_time_.nanoseconds() == 0 ||
-      (now - last_send_time_).seconds() >= (1.0 / max_send_rate_hz_))
+    (now - last_send_time_).seconds() >= (1.0 / max_send_rate_hz_))
   {
     last_send_time_ = now;
     return true;
@@ -114,7 +137,7 @@ void ModelBridgeNode::modelCloudCallback(
     return;
   }
 
-  sendPacket(CloudSerializer::serialize(*msg));
+  enqueuePacket(CloudSerializer::serialize(*msg));
 }
 
 void ModelBridgeNode::rawCloudCallback(sensor_msgs::msg::PointCloud2::ConstSharedPtr msg)
@@ -124,11 +147,12 @@ void ModelBridgeNode::rawCloudCallback(sensor_msgs::msg::PointCloud2::ConstShare
   }
 
   // fallback 模式把普通 PointCloud2 包装成 ModelCloud，方便下游只实现一种协议。
-  auto model_cloud = CloudSerializer::fromPointCloud(*msg, raw_cloud_type_, raw_cloud_id_++);
-  sendPacket(CloudSerializer::serialize(model_cloud));
+  const auto cloud_id = raw_cloud_id_.fetch_add(1);
+  auto model_cloud = CloudSerializer::fromPointCloud(*msg, raw_cloud_type_, cloud_id);
+  enqueuePacket(CloudSerializer::serialize(model_cloud));
 }
 
-void ModelBridgeNode::sendPacket(const std::vector<u8> & packet)
+void ModelBridgeNode::enqueuePacket(std::vector<u8> packet)
 {
   if (max_packet_bytes_ > 0U && packet.size() > max_packet_bytes_) {
     ++failed_packets_;
@@ -142,6 +166,49 @@ void ModelBridgeNode::sendPacket(const std::vector<u8> & packet)
     return;
   }
 
+  {
+    std::lock_guard<std::mutex> lock(send_queue_mutex_);
+    if (send_worker_stop_) {
+      return;
+    }
+
+    if (send_queue_.size() >= send_queue_max_packets_) {
+      send_queue_.pop_front();
+      ++queue_dropped_packets_;
+    }
+
+    send_queue_.push_back(std::move(packet));
+    ++queued_packets_;
+  }
+
+  send_queue_cv_.notify_one();
+}
+
+void ModelBridgeNode::sendWorkerLoop()
+{
+  while (rclcpp::ok()) {
+    std::vector<u8> packet;
+    {
+      std::unique_lock<std::mutex> lock(send_queue_mutex_);
+      send_queue_cv_.wait(
+        lock, [this]() {
+          return send_worker_stop_ || !send_queue_.empty();
+        });
+
+      if (send_worker_stop_ && send_queue_.empty()) {
+        return;
+      }
+
+      packet = std::move(send_queue_.front());
+      send_queue_.pop_front();
+    }
+
+    sendPacketNow(packet);
+  }
+}
+
+bool ModelBridgeNode::sendPacketNow(const std::vector<u8> & packet)
+{
   bool ok = false;
 
   if (protocol_ == "tcp") {
@@ -157,15 +224,16 @@ void ModelBridgeNode::sendPacket(const std::vector<u8> & packet)
       "Serialized model cloud packet: %zu bytes",
       packet.size());
     ++sent_packets_;
-    return;
+    return true;
   } else {
+    ++failed_packets_;
     RCLCPP_WARN_THROTTLE(
       get_logger(),
       *get_clock(),
       5000,
       "Unsupported bridge protocol '%s'. Use tcp, websocket, or log.",
       protocol_.c_str());
-    return;
+    return false;
   }
 
   if (!ok) {
@@ -176,7 +244,7 @@ void ModelBridgeNode::sendPacket(const std::vector<u8> & packet)
       3000,
       "Failed to send model cloud packet through protocol '%s'.",
       protocol_.c_str());
-    return;
+    return false;
   }
 
   ++sent_packets_;
@@ -184,14 +252,20 @@ void ModelBridgeNode::sendPacket(const std::vector<u8> & packet)
     RCLCPP_INFO_THROTTLE(
       get_logger(),
       *get_clock(),
-      std::max(1, static_cast<int>(stats_log_period_sec_ * 1000.0)),
-      "模型桥发送统计: sent=%llu failed=%llu rate_limited=%llu last_packet=%zu bytes protocol='%s'",
-      static_cast<unsigned long long>(sent_packets_),
-      static_cast<unsigned long long>(failed_packets_),
-      static_cast<unsigned long long>(rate_limited_packets_),
+      std::max(
+        1,
+        static_cast<int>(stats_log_period_sec_ * 1000.0)),
+      "模型桥发送统计: sent=%llu failed=%llu rate_limited=%llu queued=%llu queue_dropped=%llu last_packet=%zu bytes protocol='%s'",
+      static_cast<unsigned long long>(sent_packets_.load()),
+      static_cast<unsigned long long>(failed_packets_.load()),
+      static_cast<unsigned long long>(rate_limited_packets_.load()),
+      static_cast<unsigned long long>(queued_packets_.load()),
+      static_cast<unsigned long long>(queue_dropped_packets_.load()),
       packet.size(),
       protocol_.c_str());
   }
+
+  return true;
 }
 
 }  // namespace model_bridge_pkg

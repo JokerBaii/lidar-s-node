@@ -1,7 +1,12 @@
 #pragma once
 
+#include <atomic>
+#include <condition_variable>
 #include <cstddef>
+#include <deque>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "model_bridge_pkg/tcp_sender.hpp"
@@ -25,6 +30,8 @@ public:
    */
   explicit ModelBridgeNode(const rclcpp::NodeOptions & options = rclcpp::NodeOptions());
 
+  ~ModelBridgeNode() override;
+
 private:
   /**
    * @brief 处理标准 ModelCloud 输入。
@@ -42,11 +49,21 @@ private:
   bool shouldSend();
 
   /**
-   * @brief 发送序列化后的建模数据包。
+   * @brief 把序列化后的建模数据包放入后台发送队列。
    *
-   * 函数执行包大小保护、协议选择、失败统计和节流日志。
+   * 队列满时丢弃最旧包，保留最新点云，避免网络慢时回调线程被阻塞。
    */
-  void sendPacket(const std::vector<u8> & packet);
+  void enqueuePacket(std::vector<u8> packet);
+
+  /**
+   * @brief 后台发送线程主循环。
+   */
+  void sendWorkerLoop();
+
+  /**
+   * @brief 执行实际协议发送。
+   */
+  bool sendPacketNow(const std::vector<u8> & packet);
 
   rclcpp::Subscription<robot_interfaces::msg::ModelCloud>::SharedPtr model_cloud_sub_;
   rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr raw_cloud_sub_;
@@ -58,12 +75,20 @@ private:
   std::string raw_cloud_type_;
   double max_send_rate_hz_;
   std::size_t max_packet_bytes_;
+  std::size_t send_queue_max_packets_;
   double stats_log_period_sec_;
   rclcpp::Time last_send_time_;
-  u64 sent_packets_;
-  u64 failed_packets_;
-  u64 rate_limited_packets_;
-  u32 raw_cloud_id_;
+  std::atomic<u64> sent_packets_;
+  std::atomic<u64> failed_packets_;
+  std::atomic<u64> rate_limited_packets_;
+  std::atomic<u64> queued_packets_;
+  std::atomic<u64> queue_dropped_packets_;
+  std::atomic<u32> raw_cloud_id_;
+  std::mutex send_queue_mutex_;
+  std::condition_variable send_queue_cv_;
+  std::deque<std::vector<u8>> send_queue_;
+  bool send_worker_stop_;
+  std::thread send_thread_;
 };
 
 }  // namespace model_bridge_pkg
