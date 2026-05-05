@@ -41,15 +41,18 @@ multi_sensor_mapping_ws/
 ├── README.md
 ├── scripts/                    # 网络、时间同步、运行脚本入口
 ├── src/
-│   ├── robot_interfaces/        # 自定义 msg/srv/action
-│   ├── depth_camera_pkg/        # 深度摄像头采集与深度图转点云
-│   ├── cloud_processing_pkg/    # FAST-LIO2 输出桥接
-│   ├── cloud_fusion_pkg/        # 多源点云同步、TF 对齐与融合
-│   ├── model_bridge_pkg/        # 点云序列化、TCP/WebSocket 通信桥
-│   ├── system_manager_pkg/      # 建图流程、状态和服务控制
-│   ├── sensor_bringup/          # 传感器端启动入口
-│   ├── mapping_bringup/         # 总启动入口和多机启动配置
-│   └── third_party/             # FAST-LIO2 和 Livox ROS Driver 2
+│   ├── fedora/                  # Fedora 深度摄像头端源码
+│   │   ├── depth_camera_pkg/    # 深度摄像头采集与深度图转点云
+│   │   └── sensor_bringup/      # 传感器端启动入口
+│   ├── ubuntu/                  # Ubuntu 主控、建图和融合端源码
+│   │   ├── robot_interfaces/    # 自定义 msg/srv/action
+│   │   ├── cloud_processing_pkg/# FAST-LIO2 输出桥接
+│   │   ├── cloud_fusion_pkg/    # 多源点云同步、TF 对齐与融合
+│   │   ├── system_manager_pkg/  # 建图流程、状态和服务控制
+│   │   ├── mapping_bringup/     # 总启动入口和多机启动配置
+│   │   └── third_party/         # FAST-LIO2 和 Livox ROS Driver 2
+│   └── windows/                 # Windows 建模接收端源码
+│       └── model_bridge_pkg/    # 点云序列化、TCP/WebSocket 通信桥
 ├── build/                       # colcon 构建产物
 ├── install/                     # colcon 安装产物
 └── log/                         # colcon 日志
@@ -69,12 +72,12 @@ multi_sensor_mapping_ws/
 | `system_manager_pkg` | 负责开始建图、停止建图、保存地图、重置系统、状态发布和建模 action 控制。 |
 | `sensor_bringup` | Fedora 传感器端启动包。 |
 | `mapping_bringup` | Ubuntu/Windows/单机调试等总启动入口。 |
-| `src/third_party/FAST_LIO_ROS2` | 第三方 FAST-LIO2 ROS 2 建图包，ROS 包名为 `fast_lio`。 |
-| `src/third_party/livox_ros_driver2` | 第三方 Livox ROS Driver 2，ROS 包名为 `livox_ros_driver2`。 |
+| `src/ubuntu/third_party/FAST_LIO_ROS2` | 第三方 FAST-LIO2 ROS 2 建图包，ROS 包名为 `fast_lio`。 |
+| `src/ubuntu/third_party/livox_ros_driver2` | 第三方 Livox ROS Driver 2，ROS 包名为 `livox_ros_driver2`。 |
 
 ## 自定义接口
 
-接口定义位于 `src/robot_interfaces/`。
+接口定义位于 `src/ubuntu/robot_interfaces/`。
 
 ### Messages
 
@@ -172,7 +175,7 @@ ros2 interface show robot_interfaces/action/BuildModel
 
 ## FAST-LIO2 接入
 
-本项目不再自己实现雷达点云滤波、降采样和雷达里程计，FAST-LIO2 已作为第三方源码放入 `src/third_party/FAST_LIO_ROS2`，Livox ROS Driver 2 放入 `src/third_party/livox_ros_driver2`。
+本项目不再自己实现雷达点云滤波、降采样和雷达里程计，FAST-LIO2 已作为第三方源码放入 `src/ubuntu/third_party/FAST_LIO_ROS2`，Livox ROS Driver 2 放入 `src/ubuntu/third_party/livox_ros_driver2`。
 
 默认约定：
 
@@ -186,7 +189,7 @@ ros2 interface show robot_interfaces/action/BuildModel
 | FAST-LIO2 注册点云输入 | `/cloud_registered` |
 | 项目内部融合点云输出 | `/fusion/cloud` |
 | 项目内部建模点云输出 | `/model/cloud` |
-| 桥接参数文件 | `src/cloud_processing_pkg/config/fastlio_bridge_params.yaml` |
+| 桥接参数文件 | `src/ubuntu/cloud_processing_pkg/config/fastlio_bridge_params.yaml` |
 
 只启动桥接节点：
 
@@ -217,8 +220,8 @@ ros2 launch cloud_processing_pkg cloud_processing.launch.py \
 
 MID360 默认使用：
 
-- Livox Driver 配置：`src/third_party/livox_ros_driver2/config/MID360_config.json`
-- FAST-LIO2 配置：`src/third_party/FAST_LIO_ROS2/config/mid360.yaml`
+- Livox Driver 配置：`src/ubuntu/third_party/livox_ros_driver2/config/MID360_config.json`
+- FAST-LIO2 配置：`src/ubuntu/third_party/FAST_LIO_ROS2/config/mid360.yaml`
 - Livox 输出话题：`/livox/lidar`、`/livox/imu`
 - FAST-LIO2 输出话题：`/cloud_registered`
 
@@ -259,18 +262,18 @@ ros2 launch mapping_bringup all_in_one.launch.py
 
 | 文件 | 计划内容 |
 | --- | --- |
-| `src/depth_camera_pkg/config/camera_params.yaml` | 深度摄像头分辨率、帧率、内参、深度尺度、话题名。 |
-| `src/depth_camera_pkg/config/camera_tf.yaml` | `camera_link` 到其他坐标系的静态变换。 |
-| `src/cloud_processing_pkg/config/fastlio_bridge_params.yaml` | FAST-LIO2 输出话题和项目内部输出话题映射。 |
-| `src/cloud_fusion_pkg/config/extrinsic_params.yaml` | 相机、雷达与融合目标坐标系之间的外参。 |
-| `src/cloud_fusion_pkg/config/fusion_params.yaml` | 同步策略、时间容差、融合输出 frame、输出话题。 |
-| `src/model_bridge_pkg/config/bridge_params.yaml` | TCP/WebSocket 地址、端口、发送频率、序列化格式。 |
-| `src/system_manager_pkg/config/system_params.yaml` | 建图状态机、保存路径、超时和流程控制参数。 |
-| `src/mapping_bringup/config/topics.yaml` | 全局话题命名约定。 |
-| `src/mapping_bringup/config/frames.yaml` | 全局坐标系命名约定。 |
-| `src/mapping_bringup/config/qos.yaml` | 点云、状态、服务相关 QoS。 |
-| `src/mapping_bringup/config/machine_config.yaml` | 三机 IP、角色、DDS/ROS_DOMAIN_ID 等网络配置。 |
-| `src/mapping_bringup/config/common.yaml` | 多包共享参数。 |
+| `src/fedora/depth_camera_pkg/config/camera_params.yaml` | 深度摄像头分辨率、帧率、内参、深度尺度、话题名。 |
+| `src/fedora/depth_camera_pkg/config/camera_tf.yaml` | `camera_link` 到其他坐标系的静态变换。 |
+| `src/ubuntu/cloud_processing_pkg/config/fastlio_bridge_params.yaml` | FAST-LIO2 输出话题和项目内部输出话题映射。 |
+| `src/ubuntu/cloud_fusion_pkg/config/extrinsic_params.yaml` | 相机、雷达与融合目标坐标系之间的外参。 |
+| `src/ubuntu/cloud_fusion_pkg/config/fusion_params.yaml` | 同步策略、时间容差、融合输出 frame、输出话题。 |
+| `src/windows/model_bridge_pkg/config/bridge_params.yaml` | TCP/WebSocket 地址、端口、发送频率、序列化格式。 |
+| `src/ubuntu/system_manager_pkg/config/system_params.yaml` | 建图状态机、保存路径、超时和流程控制参数。 |
+| `src/ubuntu/mapping_bringup/config/topics.yaml` | 全局话题命名约定。 |
+| `src/ubuntu/mapping_bringup/config/frames.yaml` | 全局坐标系命名约定。 |
+| `src/ubuntu/mapping_bringup/config/qos.yaml` | 点云、状态、服务相关 QoS。 |
+| `src/ubuntu/mapping_bringup/config/machine_config.yaml` | 三机 IP、角色、DDS/ROS_DOMAIN_ID 等网络配置。 |
+| `src/ubuntu/mapping_bringup/config/common.yaml` | 多包共享参数。 |
 
 ## 推荐话题与坐标系
 
