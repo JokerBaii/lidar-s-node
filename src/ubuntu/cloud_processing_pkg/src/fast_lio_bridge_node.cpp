@@ -16,12 +16,16 @@
 #include "tf2/time.hpp"
 #include "tf2_sensor_msgs/tf2_sensor_msgs.hpp"
 
-namespace cloud_processing_pkg {
+namespace cloud_processing_pkg
+{
 
-namespace {
+namespace
+{
 
-bool toXYZCloud(const sensor_msgs::msg::PointCloud2 &input,
-                pcl::PointCloud<pcl::PointXYZ> &output) {
+bool toXYZCloud(
+  const sensor_msgs::msg::PointCloud2 & input,
+  pcl::PointCloud<pcl::PointXYZ> & output)
+{
   try {
     pcl::fromROSMsg(input, output);
     return true;
@@ -31,29 +35,31 @@ bool toXYZCloud(const sensor_msgs::msg::PointCloud2 &input,
 }
 
 pcl::PointCloud<pcl::PointXYZ>::Ptr rangeFilteredCloud(
-    const pcl::PointCloud<pcl::PointXYZ> &input, double min_range_m,
-    double max_range_m, bool apply_range_limits, double origin_x,
-    double origin_y, double origin_z) {
+  const pcl::PointCloud<pcl::PointXYZ> & input, double min_range_m,
+  double max_range_m, bool apply_range_limits, double origin_x,
+  double origin_y, double origin_z)
+{
   auto output = std::make_shared<pcl::PointCloud<pcl::PointXYZ>>();
   output->reserve(input.size());
 
   // 使用平方距离过滤，既保留距离阈值语义，也避免给每个点计算 sqrt。
   const auto min_range_sq =
-      apply_range_limits
-          ? static_cast<float>(std::max(0.0, min_range_m) *
-                               std::max(0.0, min_range_m))
-          : 0.0F;
+    apply_range_limits ?
+    static_cast<float>(std::max(0.0, min_range_m) *
+    std::max(0.0, min_range_m)) :
+    0.0F;
   const auto max_range_sq =
-      apply_range_limits && max_range_m > 0.0
-          ? static_cast<float>(max_range_m * max_range_m)
-          : std::numeric_limits<float>::infinity();
+    apply_range_limits && max_range_m > 0.0 ?
+    static_cast<float>(max_range_m * max_range_m) :
+    std::numeric_limits<float>::infinity();
   const auto origin_x_f = static_cast<float>(origin_x);
   const auto origin_y_f = static_cast<float>(origin_y);
   const auto origin_z_f = static_cast<float>(origin_z);
 
-  for (const auto &point : input.points) {
+  for (const auto & point : input.points) {
     if (!std::isfinite(point.x) || !std::isfinite(point.y) ||
-        !std::isfinite(point.z)) {
+      !std::isfinite(point.z))
+    {
       continue;
     }
 
@@ -76,32 +82,33 @@ pcl::PointCloud<pcl::PointXYZ>::Ptr rangeFilteredCloud(
 
 } // namespace
 
-FastLioBridgeNode::FastLioBridgeNode(const rclcpp::NodeOptions &options)
-    : Node("fast_lio_bridge_node", options), received_cloud_count_(0),
-      published_cloud_count_(0), dropped_cloud_count_(0), cloud_id_(0) {
+FastLioBridgeNode::FastLioBridgeNode(const rclcpp::NodeOptions & options)
+: Node("fast_lio_bridge_node", options), received_cloud_count_(0),
+  published_cloud_count_(0), dropped_cloud_count_(0), cloud_id_(0)
+{
   const auto input_cloud_topic =
-      declare_parameter<std::string>("input_cloud_topic", "/cloud_registered");
+    declare_parameter<std::string>("input_cloud_topic", "/cloud_registered");
   const auto output_cloud_topic =
-      declare_parameter<std::string>("output_cloud_topic", "/fusion/cloud");
+    declare_parameter<std::string>("output_cloud_topic", "/fusion/cloud");
   const auto output_model_cloud_topic = declare_parameter<std::string>(
-      "output_model_cloud_topic", "/model/cloud");
+    "output_model_cloud_topic", "/model/cloud");
   output_frame_id_ = declare_parameter<std::string>("output_frame_id", "");
   range_origin_frame_id_ =
-      declare_parameter<std::string>("range_origin_frame_id", "lidar_link");
+    declare_parameter<std::string>("range_origin_frame_id", "lidar_link");
   cloud_type_ =
-      declare_parameter<std::string>("cloud_type", "fast_lio_registered");
-  publish_model_cloud_ = declare_parameter<bool>("publish_model_cloud", true);
+    declare_parameter<std::string>("cloud_type", "fast_lio_registered");
+  publish_model_cloud_ = declare_parameter<bool>("publish_model_cloud", false);
   enable_filtering_ = declare_parameter<bool>("enable_filtering", true);
   min_range_m_ = declare_parameter<double>("min_range_m", 0.1);
   max_range_m_ = declare_parameter<double>("max_range_m", 120.0);
   voxel_leaf_size_m_ = declare_parameter<double>("voxel_leaf_size_m", 0.08);
   outlier_filter_enabled_ =
-      declare_parameter<bool>("enable_statistical_outlier_removal", true);
+    declare_parameter<bool>("enable_statistical_outlier_removal", true);
   outlier_mean_k_ = declare_parameter<int>("sor_mean_k", 16);
   outlier_stddev_mul_thresh_ =
-      declare_parameter<double>("sor_stddev_mul_thresh", 1.0);
+    declare_parameter<double>("sor_stddev_mul_thresh", 1.0);
   stats_log_period_sec_ =
-      declare_parameter<double>("statistics_log_period_sec", 5.0);
+    declare_parameter<double>("statistics_log_period_sec", 5.0);
 
   min_range_m_ = std::max(0.0, min_range_m_);
   if (max_range_m_ > 0.0 && max_range_m_ <= min_range_m_) {
@@ -120,63 +127,69 @@ FastLioBridgeNode::FastLioBridgeNode(const rclcpp::NodeOptions &options)
 
   auto qos = rclcpp::SensorDataQoS();
   cloud_pub_ =
-      create_publisher<sensor_msgs::msg::PointCloud2>(output_cloud_topic, qos);
+    create_publisher<sensor_msgs::msg::PointCloud2>(output_cloud_topic, qos);
 
   if (publish_model_cloud_) {
     model_cloud_pub_ = create_publisher<robot_interfaces::msg::ModelCloud>(
-        output_model_cloud_topic, qos);
+      output_model_cloud_topic, qos);
   }
 
   cloud_sub_ = create_subscription<sensor_msgs::msg::PointCloud2>(
-      input_cloud_topic, qos,
-      [this](sensor_msgs::msg::PointCloud2::ConstSharedPtr msg) {
-        cloudCallback(std::move(msg));
-      });
+    input_cloud_topic, qos,
+    [this](sensor_msgs::msg::PointCloud2::ConstSharedPtr msg) {
+      cloudCallback(std::move(msg));
+    });
 
-  RCLCPP_INFO(get_logger(), "Bridging FAST-LIO2 cloud '%s' -> '%s'%s",
-              input_cloud_topic.c_str(), output_cloud_topic.c_str(),
-              publish_model_cloud_ ? " and ModelCloud" : "");
+  RCLCPP_INFO(
+    get_logger(), "Bridging FAST-LIO2 cloud '%s' -> '%s'%s",
+    input_cloud_topic.c_str(), output_cloud_topic.c_str(),
+    publish_model_cloud_ ? " and ModelCloud" : "");
 
   if (!output_frame_id_.empty()) {
-    RCLCPP_INFO(get_logger(),
-                "Transforming bridge output clouds into frame '%s'",
-                output_frame_id_.c_str());
+    RCLCPP_INFO(
+      get_logger(),
+      "Transforming bridge output clouds into frame '%s'",
+      output_frame_id_.c_str());
   }
   RCLCPP_INFO(
-      get_logger(),
-      "filtering=%s, range=[%.3f, %.3f]@'%s', voxel=%.3f, sor=%s(k=%d,std=%.2f)",
-      enable_filtering_ ? "true" : "false", min_range_m_, max_range_m_,
-      range_origin_frame_id_.empty() ? "<cloud_origin>" : range_origin_frame_id_.c_str(),
-      voxel_leaf_size_m_,
-      outlier_filter_enabled_ ? "true" : "false", outlier_mean_k_,
-      outlier_stddev_mul_thresh_);
+    get_logger(),
+    "filtering=%s, range=[%.3f, %.3f]@'%s', voxel=%.3f, sor=%s(k=%d,std=%.2f)",
+    enable_filtering_ ? "true" : "false", min_range_m_, max_range_m_,
+    range_origin_frame_id_.empty() ? "<cloud_origin>" : range_origin_frame_id_.c_str(),
+    voxel_leaf_size_m_,
+    outlier_filter_enabled_ ? "true" : "false", outlier_mean_k_,
+    outlier_stddev_mul_thresh_);
 }
 
-const sensor_msgs::msg::PointCloud2 *FastLioBridgeNode::outputCloud(
-    const sensor_msgs::msg::PointCloud2 &input,
-    sensor_msgs::msg::PointCloud2 &transformed_cloud) {
+const sensor_msgs::msg::PointCloud2 * FastLioBridgeNode::outputCloud(
+  const sensor_msgs::msg::PointCloud2 & input,
+  sensor_msgs::msg::PointCloud2 & transformed_cloud)
+{
   if (output_frame_id_.empty() || input.header.frame_id == output_frame_id_) {
     // 未配置输出坐标系或已经同帧时，返回输入对象指针，避免复制大点云。
     return &input;
   }
 
   try {
-    return &tf_buffer_->transform(input, transformed_cloud, output_frame_id_,
-                                  tf2::durationFromSec(0.0));
-  } catch (const tf2::TransformException &ex) {
-    RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000,
-                         "Dropping cloud: cannot transform from '%s' to '%s' "
-                         "at stamp %u.%09u: %s",
-                         input.header.frame_id.c_str(),
-                         output_frame_id_.c_str(), input.header.stamp.sec,
-                         input.header.stamp.nanosec, ex.what());
+    return &tf_buffer_->transform(
+      input, transformed_cloud, output_frame_id_,
+      tf2::durationFromSec(0.0));
+  } catch (const tf2::TransformException & ex) {
+    RCLCPP_WARN_THROTTLE(
+      get_logger(), *get_clock(), 2000,
+      "Dropping cloud: cannot transform from '%s' to '%s' "
+      "at stamp %u.%09u: %s",
+      input.header.frame_id.c_str(),
+      output_frame_id_.c_str(), input.header.stamp.sec,
+      input.header.stamp.nanosec, ex.what());
     return nullptr;
   }
 }
 
 bool FastLioBridgeNode::resolveRangeOrigin(
-    const sensor_msgs::msg::PointCloud2 &input, double &origin_x,
-    double &origin_y, double &origin_z) {
+  const sensor_msgs::msg::PointCloud2 & input, double & origin_x,
+  double & origin_y, double & origin_z)
+{
   origin_x = 0.0;
   origin_y = 0.0;
   origin_z = 0.0;
@@ -196,25 +209,26 @@ bool FastLioBridgeNode::resolveRangeOrigin(
   try {
     // 过滤半径要围绕雷达安装原点计算，而不是围绕地图/里程计坐标原点计算。
     const auto transform = tf_buffer_->lookupTransform(
-        input.header.frame_id, range_origin_frame_id_, rclcpp::Time(input.header.stamp),
-        tf2::durationFromSec(0.05));
+      input.header.frame_id, range_origin_frame_id_, rclcpp::Time(input.header.stamp),
+      tf2::durationFromSec(0.05));
     origin_x = transform.transform.translation.x;
     origin_y = transform.transform.translation.y;
     origin_z = transform.transform.translation.z;
     return true;
-  } catch (const tf2::TransformException &ex) {
+  } catch (const tf2::TransformException & ex) {
     RCLCPP_WARN_THROTTLE(
-        get_logger(), *get_clock(), 2000,
-        "无法解析距离过滤原点 '%s' 到点云坐标系 '%s' 的 TF，当前帧跳过距离阈值: %s",
-        range_origin_frame_id_.c_str(), input.header.frame_id.c_str(),
-        ex.what());
+      get_logger(), *get_clock(), 2000,
+      "无法解析距离过滤原点 '%s' 到点云坐标系 '%s' 的 TF，当前帧跳过距离阈值: %s",
+      range_origin_frame_id_.c_str(), input.header.frame_id.c_str(),
+      ex.what());
     return false;
   }
 }
 
 bool FastLioBridgeNode::preprocessCloud(
-    const sensor_msgs::msg::PointCloud2 &input,
-    sensor_msgs::msg::PointCloud2 &output) {
+  const sensor_msgs::msg::PointCloud2 & input,
+  sensor_msgs::msg::PointCloud2 & output)
+{
   if (!enable_filtering_) {
     output = input;
     return true;
@@ -222,8 +236,9 @@ bool FastLioBridgeNode::preprocessCloud(
 
   pcl::PointCloud<pcl::PointXYZ> input_xyz;
   if (!toXYZCloud(input, input_xyz)) {
-    RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000,
-                         "无法把 FAST-LIO2 点云转换为 XYZ，已丢弃当前帧。");
+    RCLCPP_WARN_THROTTLE(
+      get_logger(), *get_clock(), 2000,
+      "无法把 FAST-LIO2 点云转换为 XYZ，已丢弃当前帧。");
     return false;
   }
 
@@ -231,11 +246,12 @@ bool FastLioBridgeNode::preprocessCloud(
   double origin_y = 0.0;
   double origin_z = 0.0;
   const bool apply_range_limits =
-      resolveRangeOrigin(input, origin_x, origin_y, origin_z);
+    resolveRangeOrigin(input, origin_x, origin_y, origin_z);
 
-  auto filtered = rangeFilteredCloud(input_xyz, min_range_m_, max_range_m_,
-                                     apply_range_limits, origin_x, origin_y,
-                                     origin_z);
+  auto filtered = rangeFilteredCloud(
+    input_xyz, min_range_m_, max_range_m_,
+    apply_range_limits, origin_x, origin_y,
+    origin_z);
   if (filtered->empty()) {
     // 保留原始 header 和字段结构，只把数据清空，便于订阅端识别这是一帧有效的空结果。
     output = input;
@@ -260,7 +276,8 @@ bool FastLioBridgeNode::preprocessCloud(
   }
 
   if (outlier_filter_enabled_ &&
-      working->size() > static_cast<std::size_t>(outlier_mean_k_)) {
+    working->size() > static_cast<std::size_t>(outlier_mean_k_))
+  {
     auto denoised = std::make_shared<pcl::PointCloud<pcl::PointXYZ>>();
     pcl::StatisticalOutlierRemoval<pcl::PointXYZ> outlier_filter;
     outlier_filter.setInputCloud(working);
@@ -277,7 +294,8 @@ bool FastLioBridgeNode::preprocessCloud(
 }
 
 void FastLioBridgeNode::cloudCallback(
-    sensor_msgs::msg::PointCloud2::ConstSharedPtr msg) {
+  sensor_msgs::msg::PointCloud2::ConstSharedPtr msg)
+{
   ++received_cloud_count_;
 
   sensor_msgs::msg::PointCloud2 processed_source_cloud;
@@ -287,7 +305,7 @@ void FastLioBridgeNode::cloudCallback(
   }
 
   sensor_msgs::msg::PointCloud2 transformed_cloud;
-  const auto *cloud = outputCloud(processed_source_cloud, transformed_cloud);
+  const auto * cloud = outputCloud(processed_source_cloud, transformed_cloud);
   if (cloud == nullptr) {
     ++dropped_cloud_count_;
     return;
@@ -295,13 +313,13 @@ void FastLioBridgeNode::cloudCallback(
 
   if (stats_log_period_sec_ > 0.0) {
     RCLCPP_INFO_THROTTLE(
-        get_logger(), *get_clock(),
-        std::max(1, static_cast<int>(stats_log_period_sec_ * 1000.0)),
-        "FAST-LIO 桥接统计: in=%u out=%u received=%llu published=%llu dropped=%llu",
-        msg->width * msg->height, cloud->width * cloud->height,
-        static_cast<unsigned long long>(received_cloud_count_),
-        static_cast<unsigned long long>(published_cloud_count_),
-        static_cast<unsigned long long>(dropped_cloud_count_));
+      get_logger(), *get_clock(),
+      std::max(1, static_cast<int>(stats_log_period_sec_ * 1000.0)),
+      "FAST-LIO 桥接统计: in=%u out=%u received=%llu published=%llu dropped=%llu",
+      msg->width * msg->height, cloud->width * cloud->height,
+      static_cast<unsigned long long>(received_cloud_count_),
+      static_cast<unsigned long long>(published_cloud_count_),
+      static_cast<unsigned long long>(dropped_cloud_count_));
   }
 
   cloud_pub_->publish(*cloud);
@@ -326,7 +344,8 @@ void FastLioBridgeNode::cloudCallback(
 
 } // namespace cloud_processing_pkg
 
-int main(int argc, char **argv) {
+int main(int argc, char ** argv)
+{
   rclcpp::init(argc, argv);
   rclcpp::spin(std::make_shared<cloud_processing_pkg::FastLioBridgeNode>());
   rclcpp::shutdown();

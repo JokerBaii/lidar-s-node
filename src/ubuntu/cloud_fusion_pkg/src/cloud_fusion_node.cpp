@@ -142,7 +142,7 @@ CloudFusionNode::CloudFusionNode(const rclcpp::NodeOptions & options)
   output_frame_id_ = declare_parameter<std::string>("output_frame_id", "");
   cloud_type_ = declare_parameter<std::string>("cloud_type", "fused_cloud");
   enable_camera_fusion_ = declare_parameter<bool>("enable_camera_fusion", true);
-  publish_model_cloud_ = declare_parameter<bool>("publish_model_cloud", false);
+  publish_model_cloud_ = declare_parameter<bool>("publish_model_cloud", true);
   lidar_min_range_m_ = declare_parameter<double>("lidar_min_range_m", 0.1);
   lidar_max_range_m_ = declare_parameter<double>("lidar_max_range_m", 120.0);
   camera_min_range_m_ = declare_parameter<double>("camera_min_range_m", 0.2);
@@ -404,14 +404,16 @@ void CloudFusionNode::lidarCloudCallback(sensor_msgs::msg::PointCloud2::ConstSha
     sensor_msgs::msg::PointCloud2 transformed_camera;
     // 相机和雷达分别先按各自原点过滤，再统一变换到雷达输出帧做融合。
     if (rangeFilterCloudAsXYZ(
-          camera_snapshot,
-          camera_min_range_m_,
-          camera_max_range_m_,
-          camera_range_origin_frame_id_,
-          "camera",
-          range_filtered_camera) &&
-        transformer_->transform(range_filtered_camera, lidar_cloud.header.frame_id, transformed_camera) &&
-        mergeCloudsAsXYZ(lidar_cloud, transformed_camera, output_cloud))
+        camera_snapshot,
+        camera_min_range_m_,
+        camera_max_range_m_,
+        camera_range_origin_frame_id_,
+        "camera",
+        range_filtered_camera) &&
+      transformer_->transform(
+        range_filtered_camera, lidar_cloud.header.frame_id,
+        transformed_camera) &&
+      mergeCloudsAsXYZ(lidar_cloud, transformed_camera, output_cloud))
     {
       output_cloud.header.stamp = msg->header.stamp;
       output_cloud.header.frame_id = lidar_cloud.header.frame_id;

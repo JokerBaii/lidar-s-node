@@ -97,8 +97,8 @@ multi_sensor_mapping_ws/
 | --- | --- |
 | `robot_interfaces` | 定义系统内部通信接口，包括关键帧、模型点云、系统状态、建图服务和建模 action。 |
 | `depth_camera_pkg` | 负责订阅深度图和相机内参，将深度图转换为 `PointCloud2` 并发布相机点云。 |
-| `cloud_processing_pkg` | 接入 FAST-LIO2 输出点云，将 `/cloud_registered` 转发为项目内部统一话题 `/fusion/cloud` 和 `/model/cloud`。 |
-| `cloud_fusion_pkg` | 负责 FAST-LIO 点云和可选相机点云的时间容差匹配、TF 对齐、XYZ 融合输出。 |
+| `cloud_processing_pkg` | 接入 FAST-LIO2 输出点云，将 `/cloud_registered` 转发为项目内部统一话题 `/fusion/cloud`。 |
+| `cloud_fusion_pkg` | 负责 FAST-LIO 点云和可选相机点云的时间容差匹配、TF 对齐、XYZ 融合输出，并默认发布 `/model/cloud`。 |
 | `model_bridge_pkg` | 负责将 `ModelCloud` 序列化，并通过 TCP/WebSocket 或日志模式发送到建模端。 |
 | `system_manager_pkg` | 负责开始建图、停止建图、保存地图、重置系统、状态发布和建模 action 控制。 |
 | `sensor_bringup` | Fedora 传感器端启动包。 |
@@ -338,9 +338,9 @@ ros2 launch mapping_bringup all_in_one.launch.py
 当前建议按下面顺序推进：
 
 1. 接入外部 FAST-LIO2，确认 `/cloud_registered`、里程计和 TF 正常输出。
-2. 使用 `cloud_processing_pkg/fast_lio_bridge_node` 将 FAST-LIO2 点云转到 `/fusion/cloud` 和 `/model/cloud`。
+2. 使用 `cloud_processing_pkg/fast_lio_bridge_node` 将 FAST-LIO2 点云转到 `/fusion/cloud`。
 3. 根据实机安装位置补齐静态 TF，明确 `map`、`base_link`、`lidar_link`、`camera_link` 的关系。
-4. 根据现场数据调节 `cloud_fusion_pkg/config/fusion_params.yaml` 中的同步容差、输出坐标系和是否发布融合后的 `ModelCloud`。
+4. 根据现场数据调节 `cloud_fusion_pkg/config/fusion_params.yaml` 中的同步容差、输出坐标系和融合后的 `ModelCloud` 发布参数。
 5. 根据 Windows 建模端协议，调整 `model_bridge_pkg/config/bridge_params.yaml` 中的 TCP/WebSocket 地址、端口和发送频率。
 6. 将 `system_manager_pkg` 中当前的元数据保存占位逻辑替换为真实地图/模型导出逻辑。
 

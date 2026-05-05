@@ -11,7 +11,8 @@ fast_lio_bridge_node:
     # into this target frame; frames are dropped if the transform is unavailable at the cloud stamp.
     output_frame_id: ""
 
-    publish_model_cloud: true
+    # Fusion publishes /model/cloud in the default bringup path.
+    publish_model_cloud: false
     cloud_type: fast_lio_registered
 
     enable_filtering: true

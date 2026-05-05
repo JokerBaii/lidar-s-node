@@ -11,8 +11,8 @@ cloud_fusion_node:
     enable_camera_fusion: true
     max_sync_interval_sec: 0.1
 
-    # Keep false by default because fast_lio_bridge_node already publishes /model/cloud.
-    publish_model_cloud: false
+    # Default modeling input should be the fused output, not the pre-fusion FAST-LIO bridge.
+    publish_model_cloud: true
     cloud_type: fused_cloud
 
     lidar_min_range_m: 0.1
