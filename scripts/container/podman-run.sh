@@ -21,10 +21,37 @@ common_args=(
   "ROS_LOCALHOST_ONLY=${ROS_LOCALHOST_ONLY:-0}"
 )
 
+x11_args=()
+if [[ "${ENABLE_X11:-auto}" != "false" && -n "${DISPLAY:-}" && -d /tmp/.X11-unix ]]; then
+  if command -v xhost >/dev/null 2>&1; then
+    xhost +local: >/dev/null || echo "Warning: xhost authorization failed; GUI apps may not open." >&2
+  else
+    echo "Warning: xhost not found; GUI apps may not open." >&2
+  fi
+
+  x11_args=(
+    -e
+    "DISPLAY=${DISPLAY}"
+    -e
+    "XAUTHORITY="
+    -e
+    "QT_QPA_PLATFORM=xcb"
+    -e
+    "QT_X11_NO_MITSHM=1"
+    -e
+    "GDK_BACKEND=x11"
+    -e
+    "LIBGL_ALWAYS_SOFTWARE=${LIBGL_ALWAYS_SOFTWARE:-1}"
+    -v
+    /tmp/.X11-unix:/tmp/.X11-unix:rw
+  )
+fi
+
 case "$ROLE" in
   fedora|ubuntu)
     exec podman run \
       "${common_args[@]}" \
+      "${x11_args[@]}" \
       --privileged \
       -v /dev:/dev \
       -e "LAUNCH_LIVOX=${LAUNCH_LIVOX:-true}" \
@@ -35,6 +62,7 @@ case "$ROLE" in
   windows|all|shell|bash)
     exec podman run \
       "${common_args[@]}" \
+      "${x11_args[@]}" \
       -e "LAUNCH_LIVOX=${LAUNCH_LIVOX:-false}" \
       -e "LAUNCH_FASTLIO=${LAUNCH_FASTLIO:-false}" \
       -e "FASTLIO_RVIZ=${FASTLIO_RVIZ:-false}" \
