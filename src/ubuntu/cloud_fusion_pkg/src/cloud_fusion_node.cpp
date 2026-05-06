@@ -858,15 +858,19 @@ pcl::PointCloud<pcl::PointXYZRGB>::Ptr buildVoxelFusionCloud(
   const FusionTuning & tuning)
 {
   auto output = std::make_shared<pcl::PointCloud<pcl::PointXYZRGB>>();
-  if (lidar_cloud.empty()) {
-    return output;
-  }
   if (tuning.voxel <= 0.0) {
-    // voxel <= 0 保持“关闭体素化”的历史语义：仍发布 LiDAR 主几何，不返回空云。
+    // voxel <= 0 保持“关闭体素化”的历史语义：跳过体素融合，但继续发布输入几何。
     *output = lidar_cloud;
+    if (camera_cloud != nullptr) {
+      output->reserve(lidar_cloud.size() + camera_cloud->size());
+      *output += *camera_cloud;
+    }
     output->width = static_cast<u32>(output->size());
     output->height = 1U;
     output->is_dense = false;
+    return output;
+  }
+  if (lidar_cloud.empty()) {
     return output;
   }
 
@@ -980,7 +984,7 @@ CloudFusionNode::CloudFusionNode(const rclcpp::NodeOptions & options)
   if (voxel_size_m_ <= 0.0) {
     RCLCPP_WARN(
       get_logger(),
-      "fusion_voxel_leaf_size_m <= 0; camera voxel colors will not be assigned.");
+      "fusion_voxel_leaf_size_m <= 0; voxel fusion is disabled and input geometry will pass through.");
   }
   sor_mean_k_ = std::max(3, sor_mean_k_);
   sor_stddev_ = std::max(0.1, sor_stddev_);
@@ -1073,7 +1077,7 @@ bool CloudFusionNode::mergeClouds(
     min_color_conf_};
 
   const pcl::PointCloud<pcl::PointXYZRGB> * camera_ptr = nullptr;
-  if (canUseCameraEvidence(tuning)) {
+  if (tuning.voxel <= 0.0 || canUseCameraEvidence(tuning)) {
     if (!toXYZRGBCloud(camera_cloud, camera_xyzrgb)) {
       RCLCPP_WARN_THROTTLE(
         get_logger(),
