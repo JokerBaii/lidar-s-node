@@ -21,7 +21,11 @@ depth_camera:
     pixel_step: 1
     max_points_per_cloud: 250000
     max_camera_info_age_sec: 5.0
+    max_color_image_age_sec: 0.2
     statistics_log_period_sec: 5.0
 
     publish_cloud: true
     use_color: false
+    # true: color image has already been aligned to depth image by the camera driver.
+    # false: project depth points into color image using TF depth_frame -> color_frame.
+    color_registered_to_depth: false

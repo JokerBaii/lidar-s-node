@@ -1,16 +1,17 @@
 #include "cloud_fusion_pkg/cloud_fusion_node.hpp"
 
 #include <algorithm>
+#include <cstring>
 #include <cmath>
-#include <exception>
 #include <functional>
 #include <limits>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <utility>
+#include <vector>
 
 #include "pcl/filters/statistical_outlier_removal.h"
-#include "pcl/filters/voxel_grid.h"
 #include "pcl/point_cloud.h"
 #include "pcl/point_types.h"
 #include "pcl_conversions/pcl_conversions.h"
@@ -21,20 +22,530 @@ namespace cloud_fusion_pkg
 namespace
 {
 
-bool toXYZCloud(
-  const sensor_msgs::msg::PointCloud2 & input,
-  pcl::PointCloud<pcl::PointXYZ> & output)
+/**
+ * @brief 体素哈希表使用的三维离散索引。
+ */
+struct VoxelKey
 {
-  try {
-    pcl::fromROSMsg(input, output);
+  i64 x;  ///< 体素在 X 方向的离散索引。
+  i64 y;  ///< 体素在 Y 方向的离散索引。
+  i64 z;  ///< 体素在 Z 方向的离散索引。
+
+  bool operator==(const VoxelKey & other) const
+  {
+    return x == other.x && y == other.y && z == other.z;
+  }
+};
+
+/**
+ * @brief VoxelKey 的哈希函数。
+ */
+struct VoxelHash
+{
+  std::size_t operator()(const VoxelKey & key) const
+  {
+    std::size_t seed = std::hash<i64>{}(key.x);
+    seed ^= std::hash<i64>{}(key.y) + 0x9e3779b97f4a7c15ULL + (seed << 6U) + (seed >> 2U);
+    seed ^= std::hash<i64>{}(key.z) + 0x9e3779b97f4a7c15ULL + (seed << 6U) + (seed >> 2U);
+    return seed;
+  }
+};
+
+/**
+ * @brief 相机在单个体素中的颜色观测。
+ */
+struct ColorStats
+{
+  double sum_r = 0.0;
+  double sum_g = 0.0;
+  double sum_b = 0.0;
+  double sum_r2 = 0.0;
+  double sum_g2 = 0.0;
+  double sum_b2 = 0.0;
+  double sum_x = 0.0;
+  double sum_y = 0.0;
+  double sum_z = 0.0;
+  u32 count = 0U;
+
+  /**
+   * @brief 累加一个带 RGB 的相机点颜色。
+   */
+  void add(const pcl::PointXYZRGB & point)
+  {
+    const auto r = static_cast<double>(point.r);
+    const auto g = static_cast<double>(point.g);
+    const auto b = static_cast<double>(point.b);
+    sum_r += r;
+    sum_g += g;
+    sum_b += b;
+    sum_r2 += r * r;
+    sum_g2 += g * g;
+    sum_b2 += b * b;
+    sum_x += static_cast<double>(point.x);
+    sum_y += static_cast<double>(point.y);
+    sum_z += static_cast<double>(point.z);
+    ++count;
+  }
+
+  /**
+   * @brief 判断该体素颜色是否达到最小点数支撑。
+   */
+  bool hasEnoughSamples(u32 min_pts) const
+  {
+    return count >= min_pts;
+  }
+
+  /**
+   * @brief 计算体素 RGB 平均颜色。
+   */
+  void averageColor(double & r, double & g, double & b) const
+  {
+    if (count == 0U) {
+      return;
+    }
+
+    const auto inv = 1.0 / static_cast<double>(count);
+    r = sum_r * inv;
+    g = sum_g * inv;
+    b = sum_b * inv;
+  }
+
+  /**
+   * @brief 返回 RGB 三通道平均标准差，用于过滤颜色混乱的边缘体素。
+   */
+  double colorStddev() const
+  {
+    if (count == 0U) {
+      return std::numeric_limits<double>::infinity();
+    }
+
+    const auto inv = 1.0 / static_cast<double>(count);
+    const auto mean_r = sum_r * inv;
+    const auto mean_g = sum_g * inv;
+    const auto mean_b = sum_b * inv;
+    const auto var_r = std::max(0.0, sum_r2 * inv - mean_r * mean_r);
+    const auto var_g = std::max(0.0, sum_g2 * inv - mean_g * mean_g);
+    const auto var_b = std::max(0.0, sum_b2 * inv - mean_b * mean_b);
+    return std::sqrt((var_r + var_g + var_b) / 3.0);
+  }
+
+  /**
+   * @brief 返回给定点到相机颜色质心的平方距离。
+   */
+  double centroidDistanceSq(const pcl::PointXYZRGB & point) const
+  {
+    if (count == 0U) {
+      return std::numeric_limits<double>::infinity();
+    }
+
+    const auto inv = 1.0 / static_cast<double>(count);
+    const auto dx = static_cast<double>(point.x) - sum_x * inv;
+    const auto dy = static_cast<double>(point.y) - sum_y * inv;
+    const auto dz = static_cast<double>(point.z) - sum_z * inv;
+    return dx * dx + dy * dy + dz * dz;
+  }
+};
+
+/**
+ * @brief LiDAR 在单个体素中的几何观测。
+ */
+struct GeometryStats
+{
+  double sum_x = 0.0;
+  double sum_y = 0.0;
+  double sum_z = 0.0;
+  u32 count = 0U;
+
+  void add(const pcl::PointXYZRGB & point)
+  {
+    sum_x += static_cast<double>(point.x);
+    sum_y += static_cast<double>(point.y);
+    sum_z += static_cast<double>(point.z);
+    ++count;
+  }
+
+  bool hasEnoughSamples(u32 min_pts) const
+  {
+    return count >= min_pts;
+  }
+
+  pcl::PointXYZRGB centroid() const
+  {
+    pcl::PointXYZRGB point{};
+    if (count == 0U) {
+      return point;
+    }
+
+    const auto inv = 1.0 / static_cast<double>(count);
+    point.x = static_cast<float>(sum_x * inv);
+    point.y = static_cast<float>(sum_y * inv);
+    point.z = static_cast<float>(sum_z * inv);
+    point.r = 180U;
+    point.g = 180U;
+    point.b = 180U;
+    point.a = 0U;
+    return point;
+  }
+};
+
+/**
+ * @brief 体素层：空间离散后的多传感器观测容器。
+ *
+ * 体素只负责把同一空间小块内的 LiDAR 几何和 Camera 颜色放到同一个单元里，
+ * 不在这一层直接决定是否融合；真正的可靠性判断交给后面的元感知层。
+ */
+struct VoxelCell
+{
+  GeometryStats lidar;  ///< 该体素内的 LiDAR 几何观测。
+  ColorStats camera;  ///< 该体素内的相机颜色观测。
+};
+
+using VoxelGrid = std::unordered_map<VoxelKey, VoxelCell, VoxelHash>;
+using LidarVoxelKeys = std::vector<VoxelKey>;
+
+/**
+ * @brief 元感知层：对体素观测可靠性做自评估。
+ *
+ * 每个分数都在 [0, 1] 内，综合置信度越高，表示相机颜色越适合赋给当前
+ * LiDAR 体素。这样算法不是盲目融合，而是先评估自身观测质量。
+ */
+struct MetaScore
+{
+  double support = 0.0;  ///< 相机颜色点数量支撑度。
+  double geometry = 0.0;  ///< 相机颜色质心与 LiDAR 体素质心的一致性。
+  double color = 0.0;  ///< 体素内部颜色稳定性。
+  double time = 0.0;  ///< LiDAR 帧和相机帧的时间一致性。
+  double confidence = 0.0;  ///< 上述元感知分数的综合置信度。
+};
+
+/**
+ * @brief 体素融合和元感知评价的参数快照。
+ *
+ * 节点参数进入算法核心前收拢到这个结构里，避免函数签名过长，也让调参项
+ * 与元感知评分项一一对应。
+ */
+struct FusionTuning
+{
+  double voxel = 0.05;  ///< 体素边长。
+  u32 min_lidar = 1U;  ///< 允许输出体素所需的最小 LiDAR 点数。
+  u32 min_color = 2U;  ///< 允许参与上色所需的最小相机彩色点数。
+  int color_radius = 1;  ///< 查询颜色证据的邻域半径，单位为体素。
+  double max_color_std = 55.0;  ///< 颜色标准差上限，过大说明该体素颜色混杂。
+  double max_sensor_gap = 0.15;  ///< 相机颜色质心与 LiDAR 体素质心的最大允许距离。
+  double frame_score = 1.0;  ///< 由帧时间差得到的整帧时间置信度。
+  double min_conf = 0.08;  ///< 颜色真正写入输出点前必须达到的最低综合置信度。
+};
+
+/**
+ * @brief 在 PointCloud2 字段列表中查找指定字段。
+ */
+const sensor_msgs::msg::PointField * findField(
+  const sensor_msgs::msg::PointCloud2 & input,
+  const std::string & name)
+{
+  const auto iter = std::find_if(
+    input.fields.begin(), input.fields.end(), [&name](const auto & field) {
+      return field.name == name;
+    });
+  return iter == input.fields.end() ? nullptr : &(*iter);
+}
+
+/**
+ * @brief 判断 PointCloud2 是否声明了可读取的 RGB 颜色字段。
+ */
+bool hasColorFields(const sensor_msgs::msg::PointCloud2 & input)
+{
+  if (findField(input, "rgb") != nullptr || findField(input, "rgba") != nullptr) {
     return true;
-  } catch (const std::exception &) {
-    return false;
+  }
+
+  return findField(input, "r") != nullptr &&
+         findField(input, "g") != nullptr &&
+         findField(input, "b") != nullptr;
+}
+
+/**
+ * @brief 按 PointCloud2 端序读取 16 位无符号整数。
+ */
+u16 readU16(const u8 * data, bool big_endian)
+{
+  if (big_endian) {
+    return static_cast<u16>((static_cast<u16>(data[0]) << 8U) | data[1]);
+  }
+  return static_cast<u16>((static_cast<u16>(data[1]) << 8U) | data[0]);
+}
+
+/**
+ * @brief 按 PointCloud2 端序读取 32 位无符号整数。
+ */
+u32 readU32(const u8 * data, bool big_endian)
+{
+  if (big_endian) {
+    return (static_cast<u32>(data[0]) << 24U) |
+           (static_cast<u32>(data[1]) << 16U) |
+           (static_cast<u32>(data[2]) << 8U) |
+           static_cast<u32>(data[3]);
+  }
+  return (static_cast<u32>(data[3]) << 24U) |
+         (static_cast<u32>(data[2]) << 16U) |
+         (static_cast<u32>(data[1]) << 8U) |
+         static_cast<u32>(data[0]);
+}
+
+/**
+ * @brief 按 PointCloud2 端序读取 64 位无符号整数。
+ */
+u64 readU64(const u8 * data, bool big_endian)
+{
+  u64 value = 0U;
+  if (big_endian) {
+    for (int i = 0; i < 8; ++i) {
+      value = (value << 8U) | data[i];
+    }
+  } else {
+    for (int i = 7; i >= 0; --i) {
+      value = (value << 8U) | data[i];
+    }
+  }
+  return value;
+}
+
+/**
+ * @brief 将 PointField 指向的标量值读取为 double。
+ */
+double readNumericField(
+  const u8 * data,
+  const sensor_msgs::msg::PointField & field,
+  bool big_endian)
+{
+  switch (field.datatype) {
+    case sensor_msgs::msg::PointField::INT8:
+      return static_cast<double>(*reinterpret_cast<const std::int8_t *>(data));
+    case sensor_msgs::msg::PointField::UINT8:
+      return static_cast<double>(*data);
+    case sensor_msgs::msg::PointField::INT16:
+      return static_cast<double>(static_cast<std::int16_t>(readU16(data, big_endian)));
+    case sensor_msgs::msg::PointField::UINT16:
+      return static_cast<double>(readU16(data, big_endian));
+    case sensor_msgs::msg::PointField::INT32:
+      return static_cast<double>(static_cast<std::int32_t>(readU32(data, big_endian)));
+    case sensor_msgs::msg::PointField::UINT32:
+      return static_cast<double>(readU32(data, big_endian));
+    case sensor_msgs::msg::PointField::FLOAT32: {
+        const auto raw = readU32(data, big_endian);
+        float value = 0.0F;
+        std::memcpy(&value, &raw, sizeof(value));
+        return static_cast<double>(value);
+      }
+    case sensor_msgs::msg::PointField::FLOAT64: {
+        const auto raw = readU64(data, big_endian);
+        double value = 0.0;
+        std::memcpy(&value, &raw, sizeof(value));
+        return value;
+      }
+    default:
+      return std::numeric_limits<double>::quiet_NaN();
   }
 }
 
-pcl::PointCloud<pcl::PointXYZ>::Ptr rangeFilteredCloud(
-  const pcl::PointCloud<pcl::PointXYZ> & input,
+/**
+ * @brief 返回 PointField 单个标量数据类型占用的字节数。
+ */
+std::size_t pointFieldDatatypeSize(const sensor_msgs::msg::PointField & field)
+{
+  switch (field.datatype) {
+    case sensor_msgs::msg::PointField::INT8:
+    case sensor_msgs::msg::PointField::UINT8:
+      return 1U;
+    case sensor_msgs::msg::PointField::INT16:
+    case sensor_msgs::msg::PointField::UINT16:
+      return 2U;
+    case sensor_msgs::msg::PointField::INT32:
+    case sensor_msgs::msg::PointField::UINT32:
+    case sensor_msgs::msg::PointField::FLOAT32:
+      return 4U;
+    case sensor_msgs::msg::PointField::FLOAT64:
+      return 8U;
+    default:
+      return 0U;
+  }
+}
+
+/**
+ * @brief 从独立颜色通道字段中读取并钳制为 8 位颜色值。
+ */
+std::uint8_t colorChannelFromField(
+  const u8 * data,
+  const sensor_msgs::msg::PointField & field,
+  bool big_endian)
+{
+  const auto value = readNumericField(data, field, big_endian);
+  if (!std::isfinite(value)) {
+    return 0U;
+  }
+  return static_cast<std::uint8_t>(std::clamp(std::lround(value), 0L, 255L));
+}
+
+/**
+ * @brief 从 PCL 常见的 packed rgb/rgba 字段中解析 RGB 三通道。
+ */
+bool readPackedRgb(
+  const u8 * data,
+  const sensor_msgs::msg::PointField & field,
+  bool big_endian,
+  std::uint8_t & r,
+  std::uint8_t & g,
+  std::uint8_t & b)
+{
+  if (field.datatype != sensor_msgs::msg::PointField::FLOAT32 &&
+    field.datatype != sensor_msgs::msg::PointField::UINT32 &&
+    field.datatype != sensor_msgs::msg::PointField::INT32)
+  {
+    return false;
+  }
+
+  const auto packed = readU32(data, big_endian);
+  r = static_cast<std::uint8_t>((packed >> 16U) & 0xffU);
+  g = static_cast<std::uint8_t>((packed >> 8U) & 0xffU);
+  b = static_cast<std::uint8_t>(packed & 0xffU);
+  return true;
+}
+
+/**
+ * @brief 检查字段在当前点的二进制数据范围内是否完整可读。
+ */
+bool pointFieldInBounds(
+  const sensor_msgs::msg::PointCloud2 & input,
+  const sensor_msgs::msg::PointField & field,
+  std::size_t point_offset)
+{
+  const auto field_size = pointFieldDatatypeSize(field);
+  return field_size > 0U &&
+         point_offset + field.offset <= input.data.size() &&
+         field_size <= input.data.size() - point_offset - field.offset;
+}
+
+/**
+ * @brief 从 PointCloud2 当前点读取颜色；无颜色时标记为灰色占位。
+ */
+bool readPointColor(
+  const sensor_msgs::msg::PointCloud2 & input,
+  std::size_t point_offset,
+  pcl::PointXYZRGB & point)
+{
+  const auto big_endian = input.is_bigendian;
+  const auto * rgb_field = findField(input, "rgb");
+  if (rgb_field != nullptr && pointFieldInBounds(input, *rgb_field, point_offset)) {
+    if (readPackedRgb(
+        input.data.data() + point_offset + rgb_field->offset,
+        *rgb_field,
+        big_endian,
+        point.r,
+        point.g,
+        point.b))
+    {
+      point.a = 255U;
+      return true;
+    }
+  }
+
+  const auto * rgba_field = findField(input, "rgba");
+  if (rgba_field != nullptr && pointFieldInBounds(input, *rgba_field, point_offset)) {
+    if (readPackedRgb(
+        input.data.data() + point_offset + rgba_field->offset,
+        *rgba_field,
+        big_endian,
+        point.r,
+        point.g,
+        point.b))
+    {
+      point.a = 255U;
+      return true;
+    }
+  }
+
+  const auto * r_field = findField(input, "r");
+  const auto * g_field = findField(input, "g");
+  const auto * b_field = findField(input, "b");
+  if (r_field != nullptr && g_field != nullptr && b_field != nullptr &&
+    pointFieldInBounds(input, *r_field, point_offset) &&
+    pointFieldInBounds(input, *g_field, point_offset) &&
+    pointFieldInBounds(input, *b_field, point_offset))
+  {
+    point.r = colorChannelFromField(
+      input.data.data() + point_offset + r_field->offset, *r_field, big_endian);
+    point.g = colorChannelFromField(
+      input.data.data() + point_offset + g_field->offset, *g_field, big_endian);
+    point.b = colorChannelFromField(
+      input.data.data() + point_offset + b_field->offset, *b_field, big_endian);
+    point.a = 255U;
+    return true;
+  }
+
+  point.r = 180U;
+  point.g = 180U;
+  point.b = 180U;
+  point.a = 0U;
+  return false;
+}
+
+/**
+ * @brief 将任意含 x/y/z 的 PointCloud2 转为内部 XYZRGB 点云。
+ */
+bool toXYZRGBCloud(
+  const sensor_msgs::msg::PointCloud2 & input,
+  pcl::PointCloud<pcl::PointXYZRGB> & output)
+{
+  const auto * x_field = findField(input, "x");
+  const auto * y_field = findField(input, "y");
+  const auto * z_field = findField(input, "z");
+  if (x_field == nullptr || y_field == nullptr || z_field == nullptr || input.point_step == 0U) {
+    return false;
+  }
+
+  const auto point_count = static_cast<std::size_t>(input.width) * input.height;
+  output.clear();
+  output.reserve(point_count);
+  const auto big_endian = input.is_bigendian;
+
+  for (u32 row = 0U; row < input.height; ++row) {
+    for (u32 col = 0U; col < input.width; ++col) {
+      const auto point_offset =
+        static_cast<std::size_t>(row) * input.row_step +
+        static_cast<std::size_t>(col) * input.point_step;
+      if (!pointFieldInBounds(input, *x_field, point_offset) ||
+        !pointFieldInBounds(input, *y_field, point_offset) ||
+        !pointFieldInBounds(input, *z_field, point_offset))
+      {
+        continue;
+      }
+
+      pcl::PointXYZRGB point{};
+      point.x = static_cast<float>(
+        readNumericField(input.data.data() + point_offset + x_field->offset, *x_field, big_endian));
+      point.y = static_cast<float>(
+        readNumericField(input.data.data() + point_offset + y_field->offset, *y_field, big_endian));
+      point.z = static_cast<float>(
+        readNumericField(input.data.data() + point_offset + z_field->offset, *z_field, big_endian));
+      if (!std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z)) {
+        continue;
+      }
+      readPointColor(input, point_offset, point);
+      output.push_back(point);
+    }
+  }
+
+  output.width = static_cast<u32>(output.size());
+  output.height = 1U;
+  output.is_dense = false;
+  return true;
+}
+
+/**
+ * @brief 按传感器原点半径过滤 XYZRGB 点云。
+ */
+pcl::PointCloud<pcl::PointXYZRGB>::Ptr rangeFilteredCloud(
+  const pcl::PointCloud<pcl::PointXYZRGB> & input,
   double min_range_m,
   double max_range_m,
   bool apply_range_limits,
@@ -42,7 +553,7 @@ pcl::PointCloud<pcl::PointXYZ>::Ptr rangeFilteredCloud(
   double origin_y,
   double origin_z)
 {
-  auto output = std::make_shared<pcl::PointCloud<pcl::PointXYZ>>();
+  auto output = std::make_shared<pcl::PointCloud<pcl::PointXYZRGB>>();
   output->reserve(input.size());
 
   // 用平方距离比较可以少做一次 sqrt；origin 支持不在点云坐标原点的传感器安装位。
@@ -79,27 +590,34 @@ pcl::PointCloud<pcl::PointXYZ>::Ptr rangeFilteredCloud(
   return output;
 }
 
-pcl::PointCloud<pcl::PointXYZ>::Ptr voxelFilteredCloud(
-  const pcl::PointCloud<pcl::PointXYZ>::Ptr & input,
-  double leaf_size_m)
+/**
+ * @brief 去掉内部点云中的 RGB 占位字段，只保留 XYZ 坐标。
+ */
+pcl::PointCloud<pcl::PointXYZ>::Ptr xyzOnlyCloud(
+  const pcl::PointCloud<pcl::PointXYZRGB> & input)
 {
-  // leaf_size <= 0 作为配置上的“关闭降采样”，直接复用输入云减少拷贝。
-  if (leaf_size_m <= 0.0 || input->size() <= 1U) {
-    return input;
+  auto output = std::make_shared<pcl::PointCloud<pcl::PointXYZ>>();
+  output->reserve(input.size());
+
+  for (const auto & point : input.points) {
+    pcl::PointXYZ xyz{};
+    xyz.x = point.x;
+    xyz.y = point.y;
+    xyz.z = point.z;
+    output->push_back(xyz);
   }
 
-  auto output = std::make_shared<pcl::PointCloud<pcl::PointXYZ>>();
-  pcl::VoxelGrid<pcl::PointXYZ> filter;
-  filter.setInputCloud(input);
-  const auto leaf = static_cast<float>(leaf_size_m);
-  filter.setLeafSize(leaf, leaf, leaf);
-  filter.filter(*output);
+  output->width = static_cast<u32>(output->size());
+  output->height = 1U;
   output->is_dense = false;
   return output;
 }
 
-pcl::PointCloud<pcl::PointXYZ>::Ptr outlierFilteredCloud(
-  const pcl::PointCloud<pcl::PointXYZ>::Ptr & input,
+/**
+ * @brief 对 XYZRGB 点云执行统计离群点剔除。
+ */
+pcl::PointCloud<pcl::PointXYZRGB>::Ptr outlierFilteredCloud(
+  const pcl::PointCloud<pcl::PointXYZRGB>::Ptr & input,
   bool enabled,
   int mean_k,
   double stddev_mul_thresh)
@@ -108,12 +626,288 @@ pcl::PointCloud<pcl::PointXYZ>::Ptr outlierFilteredCloud(
     return input;
   }
 
-  auto output = std::make_shared<pcl::PointCloud<pcl::PointXYZ>>();
-  pcl::StatisticalOutlierRemoval<pcl::PointXYZ> filter;
+  auto output = std::make_shared<pcl::PointCloud<pcl::PointXYZRGB>>();
+  pcl::StatisticalOutlierRemoval<pcl::PointXYZRGB> filter;
   filter.setInputCloud(input);
   filter.setMeanK(mean_k);
   filter.setStddevMulThresh(stddev_mul_thresh);
   filter.filter(*output);
+  output->is_dense = false;
+  return output;
+}
+
+/**
+ * @brief 确保输出点云每个点都有可视化端可显示的 RGB 值。
+ */
+void ensureVisibleRgb(pcl::PointCloud<pcl::PointXYZRGB> & cloud)
+{
+  for (auto & point : cloud.points) {
+    if (point.a == 0U) {
+      point.r = 180U;
+      point.g = 180U;
+      point.b = 180U;
+    }
+    point.a = 255U;
+  }
+}
+
+/**
+ * @brief 根据点坐标计算体素哈希键。
+ */
+VoxelKey voxelKey(const pcl::PointXYZRGB & point, double inv_leaf)
+{
+  return VoxelKey{
+    static_cast<i64>(std::floor(static_cast<double>(point.x) * inv_leaf)),
+    static_cast<i64>(std::floor(static_cast<double>(point.y) * inv_leaf)),
+    static_cast<i64>(std::floor(static_cast<double>(point.z) * inv_leaf))};
+}
+
+/**
+ * @brief 根据相机和 LiDAR 帧时间差计算整帧颜色置信度。
+ */
+double timeScore(double offset_sec, double tolerance_sec)
+{
+  if (tolerance_sec <= 0.0) {
+    return 1.0;
+  }
+
+  const auto normalized = std::clamp(std::abs(offset_sec) / tolerance_sec, 0.0, 1.0);
+  return 1.0 - normalized * normalized;
+}
+
+/**
+ * @brief 当前时间置信度是否还有可能通过元感知颜色阈值。
+ */
+bool canUseCameraEvidence(const FusionTuning & tuning)
+{
+  if (tuning.frame_score <= 0.0) {
+    return false;
+  }
+
+  const auto radius = std::max(0, tuning.color_radius);
+  const auto diameter = static_cast<double>(radius * 2 + 1);
+  const auto max_possible_conf = tuning.frame_score * diameter * diameter * diameter;
+  return max_possible_conf >= tuning.min_conf;
+}
+
+/**
+ * @brief 体素层：把 LiDAR 几何观测聚合进体素网格。
+ */
+void addLidarToVoxels(
+  const pcl::PointCloud<pcl::PointXYZRGB> & cloud,
+  double voxel_size,
+  VoxelGrid & voxels,
+  LidarVoxelKeys & lidar_keys)
+{
+  if (cloud.empty() || voxel_size <= 0.0) {
+    return;
+  }
+
+  const auto inv_leaf = 1.0 / voxel_size;
+  for (const auto & point : cloud.points) {
+    if (!std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z)) {
+      continue;
+    }
+    const auto key = voxelKey(point, inv_leaf);
+    const auto result = voxels.try_emplace(key);
+    if (result.second) {
+      lidar_keys.push_back(key);
+    }
+    result.first->second.lidar.add(point);
+  }
+}
+
+/**
+ * @brief 体素层：把相机颜色观测聚合进体素网格。
+ */
+void addCameraToVoxels(
+  const pcl::PointCloud<pcl::PointXYZRGB> & cloud,
+  double voxel_size,
+  VoxelGrid & voxels)
+{
+  if (cloud.empty() || voxel_size <= 0.0) {
+    return;
+  }
+
+  const auto inv_leaf = 1.0 / voxel_size;
+  for (const auto & point : cloud.points) {
+    if (point.a == 0U ||
+      !std::isfinite(point.x) ||
+      !std::isfinite(point.y) ||
+      !std::isfinite(point.z))
+    {
+      continue;
+    }
+    voxels[voxelKey(point, inv_leaf)].camera.add(point);
+  }
+}
+
+/**
+ * @brief 元感知层：评估相机体素颜色能否解释当前 LiDAR 体素。
+ */
+MetaScore evaluateMeta(
+  const ColorStats & camera,
+  const pcl::PointXYZRGB & lidar_centroid,
+  const FusionTuning & tuning)
+{
+  MetaScore score;
+  score.time = tuning.frame_score;
+
+  // 元感知第一关：没有足够彩色点支撑，或整帧时间已经不可信，则拒绝颜色证据。
+  if (!camera.hasEnoughSamples(tuning.min_color) || score.time <= 0.0) {
+    return score;
+  }
+
+  // 元感知第二关：颜色方差过大通常出现在物体边缘、遮挡混合或深度噪声处。
+  const auto color_stddev = camera.colorStddev();
+  if (tuning.max_color_std > 0.0 && color_stddev > tuning.max_color_std) {
+    return score;
+  }
+
+  // 元感知第三关：相机颜色质心必须能在几何上解释当前 LiDAR 体素质心。
+  const auto dist_sq = camera.centroidDistanceSq(lidar_centroid);
+  if (tuning.max_sensor_gap > 0.0) {
+    if (dist_sq > tuning.max_sensor_gap * tuning.max_sensor_gap) {
+      return score;
+    }
+    const auto sigma_sq = std::max(tuning.max_sensor_gap * tuning.max_sensor_gap, 1.0e-6);
+    score.geometry = std::exp(-0.5 * dist_sq / sigma_sq);
+  } else {
+    score.geometry = 1.0;
+  }
+  score.support = std::min(
+    1.0,
+    static_cast<double>(camera.count) /
+    static_cast<double>(std::max<u32>(tuning.min_color * 2U, 1U)));
+  score.color = tuning.max_color_std > 0.0 ?
+    std::clamp(1.0 - color_stddev / tuning.max_color_std, 0.05, 1.0) :
+    1.0;
+
+  // 综合置信度采用乘积形式：任一维度不可靠，最终上色权重都会被压低。
+  score.confidence = score.support * score.geometry * score.color * score.time;
+  return score;
+}
+
+/**
+ * @brief 元感知层：从邻域颜色体素中为一个 LiDAR 体素求可信颜色。
+ */
+bool applyMetaColor(
+  const VoxelGrid & voxels,
+  const VoxelKey & center,
+  pcl::PointXYZRGB & point,
+  const FusionTuning & tuning)
+{
+  if (voxels.empty() || tuning.voxel <= 0.0) {
+    return false;
+  }
+
+  const auto search_radius = std::max(0, tuning.color_radius);
+  double weight_sum = 0.0;
+  double sum_r = 0.0;
+  double sum_g = 0.0;
+  double sum_b = 0.0;
+
+  for (int dx = -search_radius; dx <= search_radius; ++dx) {
+    for (int dy = -search_radius; dy <= search_radius; ++dy) {
+      for (int dz = -search_radius; dz <= search_radius; ++dz) {
+        const VoxelKey key{center.x + dx, center.y + dy, center.z + dz};
+        const auto iter = voxels.find(key);
+        if (iter == voxels.end()) {
+          continue;
+        }
+
+        const auto score = evaluateMeta(
+          iter->second.camera,
+          point,
+          tuning);
+        if (score.confidence <= 0.0) {
+          continue;
+        }
+
+        // 多个邻域颜色体素同时可信时，按元感知置信度做加权平均，减少体素边界空洞。
+        double r = 0.0;
+        double g = 0.0;
+        double b = 0.0;
+        iter->second.camera.averageColor(r, g, b);
+        sum_r += r * score.confidence;
+        sum_g += g * score.confidence;
+        sum_b += b * score.confidence;
+        weight_sum += score.confidence;
+      }
+    }
+  }
+
+  if (weight_sum < tuning.min_conf) {
+    return false;
+  }
+
+  const auto inv_weight = 1.0 / weight_sum;
+  point.r = static_cast<std::uint8_t>(std::clamp(std::lround(sum_r * inv_weight), 0L, 255L));
+  point.g = static_cast<std::uint8_t>(std::clamp(std::lround(sum_g * inv_weight), 0L, 255L));
+  point.b = static_cast<std::uint8_t>(std::clamp(std::lround(sum_b * inv_weight), 0L, 255L));
+  point.a = 255U;
+  return true;
+}
+
+/**
+ * @brief 先建体素层，再用元感知层生成融合点云。
+ */
+pcl::PointCloud<pcl::PointXYZRGB>::Ptr buildVoxelFusionCloud(
+  const pcl::PointCloud<pcl::PointXYZRGB> & lidar_cloud,
+  const pcl::PointCloud<pcl::PointXYZRGB> * camera_cloud,
+  const FusionTuning & tuning)
+{
+  auto output = std::make_shared<pcl::PointCloud<pcl::PointXYZRGB>>();
+  if (lidar_cloud.empty()) {
+    return output;
+  }
+  if (tuning.voxel <= 0.0) {
+    // voxel <= 0 保持“关闭体素化”的历史语义：仍发布 LiDAR 主几何，不返回空云。
+    *output = lidar_cloud;
+    output->width = static_cast<u32>(output->size());
+    output->height = 1U;
+    output->is_dense = false;
+    return output;
+  }
+
+  VoxelGrid voxels;
+  LidarVoxelKeys lidar_keys;
+  const auto use_camera = camera_cloud != nullptr && canUseCameraEvidence(tuning);
+  voxels.reserve(lidar_cloud.size() + (use_camera ? camera_cloud->size() : 0U));
+  lidar_keys.reserve(lidar_cloud.size());
+
+  // 第一阶段只建体素观测层：LiDAR 决定几何主体，相机只提供可选颜色证据。
+  addLidarToVoxels(lidar_cloud, tuning.voxel, voxels, lidar_keys);
+  if (use_camera) {
+    addCameraToVoxels(*camera_cloud, tuning.voxel, voxels);
+  }
+
+  output->reserve(lidar_keys.size());
+  for (const auto & key : lidar_keys) {
+    const auto item = voxels.find(key);
+    if (item == voxels.end()) {
+      continue;
+    }
+
+    const auto & cell = item->second;
+    if (!cell.lidar.hasEnoughSamples(tuning.min_lidar)) {
+      continue;
+    }
+
+    auto point = cell.lidar.centroid();
+    if (use_camera) {
+      // 第二阶段才执行元感知判断；判断失败时保留灰色 LiDAR 体素，不强行贴色。
+      applyMetaColor(
+        voxels,
+        key,
+        point,
+        tuning);
+    }
+    output->push_back(point);
+  }
+
+  output->width = static_cast<u32>(output->size());
+  output->height = 1U;
   output->is_dense = false;
   return output;
 }
@@ -147,16 +941,23 @@ CloudFusionNode::CloudFusionNode(const rclcpp::NodeOptions & options)
   lidar_max_range_m_ = declare_parameter<double>("lidar_max_range_m", 120.0);
   camera_min_range_m_ = declare_parameter<double>("camera_min_range_m", 0.2);
   camera_max_range_m_ = declare_parameter<double>("camera_max_range_m", 8.0);
-  lidar_range_origin_frame_id_ =
+  lidar_origin_frame_ =
     declare_parameter<std::string>("lidar_range_origin_frame_id", "lidar_link");
-  camera_range_origin_frame_id_ =
+  camera_origin_frame_ =
     declare_parameter<std::string>("camera_range_origin_frame_id", "camera_depth_frame");
-  fusion_voxel_leaf_size_m_ = declare_parameter<double>("fusion_voxel_leaf_size_m", 0.05);
-  outlier_filter_enabled_ =
+  voxel_size_m_ = declare_parameter<double>("fusion_voxel_leaf_size_m", 0.05);
+  min_lidar_pts_ = declare_parameter<int>("min_lidar_voxel_points", 1);
+  min_color_pts_ = declare_parameter<int>("min_color_voxel_points", 2);
+  color_search_radius_ = declare_parameter<int>("color_voxel_neighbor_radius", 1);
+  max_color_stddev_ = declare_parameter<double>("max_color_stddev", 55.0);
+  max_sensor_offset_m_ = declare_parameter<double>("max_sensor_centroid_offset_m", 0.15);
+  color_time_tol_sec_ = declare_parameter<double>("color_time_tolerance_sec", 0.1);
+  min_color_conf_ = declare_parameter<double>("min_color_confidence", 0.08);
+  sor_enabled_ =
     declare_parameter<bool>("enable_statistical_outlier_removal", true);
-  outlier_mean_k_ = declare_parameter<int>("sor_mean_k", 12);
-  outlier_stddev_mul_thresh_ = declare_parameter<double>("sor_stddev_mul_thresh", 1.0);
-  stats_log_period_sec_ = declare_parameter<double>("statistics_log_period_sec", 5.0);
+  sor_mean_k_ = declare_parameter<int>("sor_mean_k", 12);
+  sor_stddev_ = declare_parameter<double>("sor_stddev_mul_thresh", 1.0);
+  log_period_sec_ = declare_parameter<double>("statistics_log_period_sec", 5.0);
 
   lidar_min_range_m_ = std::max(0.0, lidar_min_range_m_);
   camera_min_range_m_ = std::max(0.0, camera_min_range_m_);
@@ -168,10 +969,22 @@ CloudFusionNode::CloudFusionNode(const rclcpp::NodeOptions & options)
     RCLCPP_WARN(get_logger(), "camera_max_range_m <= camera_min_range_m，已关闭相机最大距离过滤。");
     camera_max_range_m_ = 0.0;
   }
-  fusion_voxel_leaf_size_m_ = std::max(0.0, fusion_voxel_leaf_size_m_);
-  outlier_mean_k_ = std::max(3, outlier_mean_k_);
-  outlier_stddev_mul_thresh_ = std::max(0.1, outlier_stddev_mul_thresh_);
-  stats_log_period_sec_ = std::max(0.0, stats_log_period_sec_);
+  voxel_size_m_ = std::max(0.0, voxel_size_m_);
+  min_lidar_pts_ = std::max(1, min_lidar_pts_);
+  min_color_pts_ = std::max(1, min_color_pts_);
+  color_search_radius_ = std::clamp(color_search_radius_, 0, 2);
+  max_color_stddev_ = std::max(0.0, max_color_stddev_);
+  max_sensor_offset_m_ = std::max(0.0, max_sensor_offset_m_);
+  color_time_tol_sec_ = std::max(0.0, color_time_tol_sec_);
+  min_color_conf_ = std::clamp(min_color_conf_, 0.0, 1.0);
+  if (voxel_size_m_ <= 0.0) {
+    RCLCPP_WARN(
+      get_logger(),
+      "fusion_voxel_leaf_size_m <= 0; camera voxel colors will not be assigned.");
+  }
+  sor_mean_k_ = std::max(3, sor_mean_k_);
+  sor_stddev_ = std::max(0.1, sor_stddev_);
+  log_period_sec_ = std::max(0.0, log_period_sec_);
 
   transformer_ = std::make_unique<CloudTransformer>(*this);
 
@@ -203,17 +1016,24 @@ CloudFusionNode::CloudFusionNode(const rclcpp::NodeOptions & options)
     output_cloud_topic.c_str());
   RCLCPP_INFO(
     get_logger(),
-    "fusion voxel=%.3f, sor=%s(k=%d,std=%.2f), lidar_range=[%.2f, %.2f]@'%s', camera_range=[%.2f, %.2f]@'%s'",
-    fusion_voxel_leaf_size_m_,
-    outlier_filter_enabled_ ? "true" : "false",
-    outlier_mean_k_,
-    outlier_stddev_mul_thresh_,
+    "fusion mode='voxel_and_meta_perception', voxel=%.3f, lidar_min=%d, color_min=%d, color_radius=%d, max_color_std=%.1f, max_sensor_offset=%.3f, time_tol=%.3f, min_conf=%.2f, sor=%s(k=%d,std=%.2f), lidar_range=[%.2f, %.2f]@'%s', camera_range=[%.2f, %.2f]@'%s'",
+    voxel_size_m_,
+    min_lidar_pts_,
+    min_color_pts_,
+    color_search_radius_,
+    max_color_stddev_,
+    max_sensor_offset_m_,
+    color_time_tol_sec_,
+    min_color_conf_,
+    sor_enabled_ ? "true" : "false",
+    sor_mean_k_,
+    sor_stddev_,
     lidar_min_range_m_,
     lidar_max_range_m_,
-    lidar_range_origin_frame_id_.empty() ? "<cloud_origin>" : lidar_range_origin_frame_id_.c_str(),
+    lidar_origin_frame_.empty() ? "<cloud_origin>" : lidar_origin_frame_.c_str(),
     camera_min_range_m_,
     camera_max_range_m_,
-    camera_range_origin_frame_id_.empty() ? "<cloud_origin>" : camera_range_origin_frame_id_.c_str());
+    camera_origin_frame_.empty() ? "<cloud_origin>" : camera_origin_frame_.c_str());
 }
 
 void CloudFusionNode::cameraCloudCallback(sensor_msgs::msg::PointCloud2::ConstSharedPtr msg)
@@ -224,55 +1044,63 @@ void CloudFusionNode::cameraCloudCallback(sensor_msgs::msg::PointCloud2::ConstSh
   has_camera_cloud_ = true;
 }
 
-bool CloudFusionNode::mergeCloudsAsXYZ(
+bool CloudFusionNode::mergeClouds(
   const sensor_msgs::msg::PointCloud2 & lidar_cloud,
   const sensor_msgs::msg::PointCloud2 & camera_cloud,
+  double camera_time_offset_sec,
   sensor_msgs::msg::PointCloud2 & fused_cloud)
 {
-  pcl::PointCloud<pcl::PointXYZ> lidar_xyz;
-  pcl::PointCloud<pcl::PointXYZ> camera_xyz;
+  pcl::PointCloud<pcl::PointXYZRGB> lidar_xyzrgb;
+  pcl::PointCloud<pcl::PointXYZRGB> camera_xyzrgb;
 
-  if (!toXYZCloud(lidar_cloud, lidar_xyz)) {
+  if (!toXYZRGBCloud(lidar_cloud, lidar_xyzrgb)) {
     RCLCPP_WARN_THROTTLE(
       get_logger(),
       *get_clock(),
       2000,
-      "Cannot convert lidar cloud to XYZ for fusion.");
+      "Cannot convert lidar cloud to XYZRGB for fusion.");
     return false;
   }
 
-  if (!toXYZCloud(camera_cloud, camera_xyz)) {
-    RCLCPP_WARN_THROTTLE(
-      get_logger(),
-      *get_clock(),
-      2000,
-      "Cannot convert camera cloud to XYZ for fusion.");
-    return false;
+  const FusionTuning tuning{
+    voxel_size_m_,
+    static_cast<u32>(min_lidar_pts_),
+    static_cast<u32>(min_color_pts_),
+    color_search_radius_,
+    max_color_stddev_,
+    max_sensor_offset_m_,
+    timeScore(camera_time_offset_sec, color_time_tol_sec_),
+    min_color_conf_};
+
+  const pcl::PointCloud<pcl::PointXYZRGB> * camera_ptr = nullptr;
+  if (canUseCameraEvidence(tuning)) {
+    if (!toXYZRGBCloud(camera_cloud, camera_xyzrgb)) {
+      RCLCPP_WARN_THROTTLE(
+        get_logger(),
+        *get_clock(),
+        2000,
+        "Cannot convert camera cloud to XYZRGB for fusion.");
+      return false;
+    }
+    camera_ptr = &camera_xyzrgb;
   }
 
-  pcl::PointCloud<pcl::PointXYZ> merged;
-  merged.reserve(lidar_xyz.size() + camera_xyz.size());
-  merged += lidar_xyz;
-  merged += camera_xyz;
-  merged.width = static_cast<u32>(merged.size());
-  merged.height = 1;
-  merged.is_dense = false;
+  auto fused_ptr = buildVoxelFusionCloud(lidar_xyzrgb, camera_ptr, tuning);
 
-  auto merged_ptr = std::make_shared<pcl::PointCloud<pcl::PointXYZ>>(std::move(merged));
-  // 先体素降采样再做统计滤波，降低 SOR 的邻域搜索成本。
-  auto fused_ptr = voxelFilteredCloud(merged_ptr, fusion_voxel_leaf_size_m_);
+  // 体素层和元感知层已经完成融合判断；这里仅做可选离群体素剔除。
   fused_ptr = outlierFilteredCloud(
     fused_ptr,
-    outlier_filter_enabled_,
-    outlier_mean_k_,
-    outlier_stddev_mul_thresh_);
+    sor_enabled_,
+    sor_mean_k_,
+    sor_stddev_);
 
+  ensureVisibleRgb(*fused_ptr);
   pcl::toROSMsg(*fused_ptr, fused_cloud);
   fused_cloud.header = lidar_cloud.header;
   return true;
 }
 
-bool CloudFusionNode::rangeFilterCloudAsXYZ(
+bool CloudFusionNode::rangeFilter(
   const sensor_msgs::msg::PointCloud2 & input_cloud,
   double min_range_m,
   double max_range_m,
@@ -280,13 +1108,13 @@ bool CloudFusionNode::rangeFilterCloudAsXYZ(
   const char * source_name,
   sensor_msgs::msg::PointCloud2 & output_cloud)
 {
-  pcl::PointCloud<pcl::PointXYZ> input_xyz;
-  if (!toXYZCloud(input_cloud, input_xyz)) {
+  pcl::PointCloud<pcl::PointXYZRGB> input_xyzrgb;
+  if (!toXYZRGBCloud(input_cloud, input_xyzrgb)) {
     RCLCPP_WARN_THROTTLE(
       get_logger(),
       *get_clock(),
       2000,
-      "Cannot convert %s cloud to XYZ for range filtering.",
+      "Cannot convert %s cloud to XYZRGB for range filtering.",
       source_name);
     return false;
   }
@@ -318,40 +1146,55 @@ bool CloudFusionNode::rangeFilterCloudAsXYZ(
   }
 
   const auto filtered = rangeFilteredCloud(
-    input_xyz,
+    input_xyzrgb,
     min_range_m,
     max_range_m,
     apply_range_limits,
     origin_x,
     origin_y,
     origin_z);
-  pcl::toROSMsg(*filtered, output_cloud);
+  if (hasColorFields(input_cloud)) {
+    pcl::toROSMsg(*filtered, output_cloud);
+  } else {
+    // 输入没有颜色字段时，过滤结果仍保持 XYZ，避免灰色占位被下游当成真实颜色。
+    const auto xyz_only = xyzOnlyCloud(*filtered);
+    pcl::toROSMsg(*xyz_only, output_cloud);
+  }
   output_cloud.header = input_cloud.header;
   return true;
 }
 
-bool CloudFusionNode::postprocessSingleCloudAsXYZ(
+bool CloudFusionNode::postprocessSingle(
   const sensor_msgs::msg::PointCloud2 & input_cloud,
   sensor_msgs::msg::PointCloud2 & output_cloud)
 {
-  pcl::PointCloud<pcl::PointXYZ> input_xyz;
-  if (!toXYZCloud(input_cloud, input_xyz)) {
+  pcl::PointCloud<pcl::PointXYZRGB> input_xyzrgb;
+  if (!toXYZRGBCloud(input_cloud, input_xyzrgb)) {
     RCLCPP_WARN_THROTTLE(
       get_logger(),
       *get_clock(),
       2000,
-      "Cannot convert single-source cloud to XYZ.");
+      "Cannot convert single-source cloud to XYZRGB.");
     return false;
   }
 
-  auto working = rangeFilteredCloud(input_xyz, 0.0, 0.0, false, 0.0, 0.0, 0.0);
-  working = voxelFilteredCloud(working, fusion_voxel_leaf_size_m_);
+  const FusionTuning tuning{
+    voxel_size_m_,
+    static_cast<u32>(min_lidar_pts_),
+    static_cast<u32>(min_color_pts_),
+    color_search_radius_,
+    max_color_stddev_,
+    max_sensor_offset_m_,
+    1.0,
+    min_color_conf_};
+  auto working = buildVoxelFusionCloud(input_xyzrgb, nullptr, tuning);
   working = outlierFilteredCloud(
     working,
-    outlier_filter_enabled_,
-    outlier_mean_k_,
-    outlier_stddev_mul_thresh_);
+    sor_enabled_,
+    sor_mean_k_,
+    sor_stddev_);
 
+  ensureVisibleRgb(*working);
   pcl::toROSMsg(*working, output_cloud);
   output_cloud.header = input_cloud.header;
   return true;
@@ -363,11 +1206,11 @@ void CloudFusionNode::lidarCloudCallback(sensor_msgs::msg::PointCloud2::ConstSha
 
   sensor_msgs::msg::PointCloud2 range_filtered_lidar;
   const auto * lidar_input = msg.get();
-  if (rangeFilterCloudAsXYZ(
+  if (rangeFilter(
       *msg,
       lidar_min_range_m_,
       lidar_max_range_m_,
-      lidar_range_origin_frame_id_,
+      lidar_origin_frame_,
       "lidar",
       range_filtered_lidar))
   {
@@ -381,6 +1224,7 @@ void CloudFusionNode::lidarCloudCallback(sensor_msgs::msg::PointCloud2::ConstSha
 
   sensor_msgs::msg::PointCloud2 camera_snapshot;
   bool use_camera = false;
+  double camera_time_offset_sec = 0.0;
 
   if (enable_camera_fusion_) {
     // 只在互斥区里复制最新相机帧；后续 TF 和 PCL 处理都使用快照，避免阻塞相机回调。
@@ -389,6 +1233,8 @@ void CloudFusionNode::lidarCloudCallback(sensor_msgs::msg::PointCloud2::ConstSha
       const rclcpp::Time lidar_stamp(msg->header.stamp);
       const rclcpp::Time camera_stamp(latest_camera_cloud_.header.stamp);
       if (sync_policy_.isWithinTolerance(lidar_stamp, camera_stamp)) {
+        camera_time_offset_sec =
+          std::abs(static_cast<double>((camera_stamp - lidar_stamp).nanoseconds())) * 1.0e-9;
         camera_snapshot = latest_camera_cloud_;
         use_camera = true;
       }
@@ -403,39 +1249,39 @@ void CloudFusionNode::lidarCloudCallback(sensor_msgs::msg::PointCloud2::ConstSha
     sensor_msgs::msg::PointCloud2 range_filtered_camera;
     sensor_msgs::msg::PointCloud2 transformed_camera;
     // 相机和雷达分别先按各自原点过滤，再统一变换到雷达输出帧做融合。
-    if (rangeFilterCloudAsXYZ(
+    if (rangeFilter(
         camera_snapshot,
         camera_min_range_m_,
         camera_max_range_m_,
-        camera_range_origin_frame_id_,
+        camera_origin_frame_,
         "camera",
         range_filtered_camera) &&
       transformer_->transform(
         range_filtered_camera, lidar_cloud.header.frame_id,
         transformed_camera) &&
-      mergeCloudsAsXYZ(lidar_cloud, transformed_camera, output_cloud))
+      mergeClouds(lidar_cloud, transformed_camera, camera_time_offset_sec, output_cloud))
     {
       output_cloud.header.stamp = msg->header.stamp;
       output_cloud.header.frame_id = lidar_cloud.header.frame_id;
     } else {
       // 相机侧失败不影响主雷达链路，退化为单源点云输出。
-      if (!postprocessSingleCloudAsXYZ(lidar_cloud, output_cloud)) {
+      if (!postprocessSingle(lidar_cloud, output_cloud)) {
         output_cloud = std::move(lidar_cloud);
       }
     }
   } else {
-    if (!postprocessSingleCloudAsXYZ(lidar_cloud, output_cloud)) {
+    if (!postprocessSingle(lidar_cloud, output_cloud)) {
       output_cloud = std::move(lidar_cloud);
     }
   }
 
   fused_cloud_pub_->publish(output_cloud);
   ++fused_published_count_;
-  if (stats_log_period_sec_ > 0.0) {
+  if (log_period_sec_ > 0.0) {
     RCLCPP_INFO_THROTTLE(
       get_logger(),
       *get_clock(),
-      std::max(1, static_cast<int>(stats_log_period_sec_ * 1000.0)),
+      std::max(1, static_cast<int>(log_period_sec_ * 1000.0)),
       "融合统计: lidar=%llu camera=%llu published=%llu unmatched_lidar=%llu output_points=%u",
       static_cast<unsigned long long>(lidar_received_count_),
       static_cast<unsigned long long>(camera_received_count_),

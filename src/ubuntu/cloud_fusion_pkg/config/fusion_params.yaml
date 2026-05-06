@@ -21,7 +21,22 @@ cloud_fusion_node:
     camera_max_range_m: 8.0
     lidar_range_origin_frame_id: lidar_link
     camera_range_origin_frame_id: camera_depth_frame
+    # 体素层：LiDAR 几何和相机颜色先投票到同一空间体素。
     fusion_voxel_leaf_size_m: 0.05
+    # 体素输出所需的最小 LiDAR 点数。
+    min_lidar_voxel_points: 1
+    # 元感知层：颜色证据可信前所需的最小相机彩色点数。
+    min_color_voxel_points: 2
+    # 搜索邻域颜色体素，降低体素边界抖动造成的颜色空洞。
+    color_voxel_neighbor_radius: 1
+    # 元感知层：拒绝 RGB 分布不稳定的颜色体素，0 表示关闭该检查。
+    max_color_stddev: 55.0
+    # 元感知层：拒绝与 LiDAR 体素质心距离过远的相机证据，0 表示关闭该检查。
+    max_sensor_centroid_offset_m: 0.15
+    # 元感知层：LiDAR/相机时间差接近该值时，相机颜色置信度衰减到 0。
+    color_time_tolerance_sec: 0.1
+    # 写入相机颜色前，邻域颜色证据累计所需的最小元感知置信度。
+    min_color_confidence: 0.08
     enable_statistical_outlier_removal: true
     sor_mean_k: 12
     sor_stddev_mul_thresh: 1.0

@@ -22,6 +22,8 @@ namespace cloud_processing_pkg
 namespace
 {
 
+constexpr double kPi = 3.141592653589793238462643383279502884;
+
 bool toXYZCloud(
   const sensor_msgs::msg::PointCloud2 & input,
   pcl::PointCloud<pcl::PointXYZ> & output)
@@ -80,6 +82,43 @@ pcl::PointCloud<pcl::PointXYZ>::Ptr rangeFilteredCloud(
   return output;
 }
 
+template<typename PointT>
+typename pcl::PointCloud<PointT>::Ptr filterHorizontalFov(
+  const typename pcl::PointCloud<PointT>::ConstPtr & input_cloud,
+  double center_deg,
+  double fov_deg)
+{
+  auto output_cloud = std::make_shared<pcl::PointCloud<PointT>>();
+
+  const double center_rad = std::remainder(center_deg * kPi / 180.0, 2.0 * kPi);
+  const double half_fov_rad = (fov_deg * 0.5) * kPi / 180.0;
+
+  output_cloud->header = input_cloud->header;
+  output_cloud->reserve(input_cloud->size());
+
+  for (const auto & point : input_cloud->points) {
+    if (!std::isfinite(point.x) ||
+      !std::isfinite(point.y) ||
+      !std::isfinite(point.z))
+    {
+      continue;
+    }
+
+    const double yaw = std::atan2(point.y, point.x);
+    // 归一化到 [-pi, pi]，保证中心角跨 180 度时也能正确过滤。
+    const double diff = std::remainder(yaw - center_rad, 2.0 * kPi);
+
+    if (std::abs(diff) <= half_fov_rad) {
+      output_cloud->points.push_back(point);
+    }
+  }
+
+  output_cloud->width = static_cast<u32>(output_cloud->points.size());
+  output_cloud->height = 1U;
+  output_cloud->is_dense = false;
+  return output_cloud;
+}
+
 } // namespace
 
 FastLioBridgeNode::FastLioBridgeNode(const rclcpp::NodeOptions & options)
@@ -101,6 +140,10 @@ FastLioBridgeNode::FastLioBridgeNode(const rclcpp::NodeOptions & options)
   enable_filtering_ = declare_parameter<bool>("enable_filtering", true);
   min_range_m_ = declare_parameter<double>("min_range_m", 0.1);
   max_range_m_ = declare_parameter<double>("max_range_m", 120.0);
+  horizontal_fov_filter_enabled_ =
+    declare_parameter<bool>("enable_horizontal_fov_filter", false);
+  horizontal_fov_center_deg_ = declare_parameter<double>("horizontal_fov_center_deg", 0.0);
+  horizontal_fov_deg_ = declare_parameter<double>("horizontal_fov_deg", 360.0);
   voxel_leaf_size_m_ = declare_parameter<double>("voxel_leaf_size_m", 0.08);
   outlier_filter_enabled_ =
     declare_parameter<bool>("enable_statistical_outlier_removal", true);
@@ -115,6 +158,11 @@ FastLioBridgeNode::FastLioBridgeNode(const rclcpp::NodeOptions & options)
     RCLCPP_WARN(get_logger(), "max_range_m <= min_range_m，已关闭最大距离过滤。");
     max_range_m_ = 0.0;
   }
+  if (horizontal_fov_deg_ <= 0.0) {
+    RCLCPP_WARN(get_logger(), "horizontal_fov_deg <= 0，已关闭水平视场过滤。");
+    horizontal_fov_filter_enabled_ = false;
+  }
+  horizontal_fov_deg_ = std::clamp(horizontal_fov_deg_, 0.0, 360.0);
   voxel_leaf_size_m_ = std::max(0.0, voxel_leaf_size_m_);
   outlier_mean_k_ = std::max(3, outlier_mean_k_);
   outlier_stddev_mul_thresh_ = std::max(0.1, outlier_stddev_mul_thresh_);
@@ -153,9 +201,12 @@ FastLioBridgeNode::FastLioBridgeNode(const rclcpp::NodeOptions & options)
   }
   RCLCPP_INFO(
     get_logger(),
-    "filtering=%s, range=[%.3f, %.3f]@'%s', voxel=%.3f, sor=%s(k=%d,std=%.2f)",
+    "filtering=%s, range=[%.3f, %.3f]@'%s', horizontal_fov=%s(center=%.1f,width=%.1f), voxel=%.3f, sor=%s(k=%d,std=%.2f)",
     enable_filtering_ ? "true" : "false", min_range_m_, max_range_m_,
     range_origin_frame_id_.empty() ? "<cloud_origin>" : range_origin_frame_id_.c_str(),
+    horizontal_fov_filter_enabled_ ? "true" : "false",
+    horizontal_fov_center_deg_,
+    horizontal_fov_deg_,
     voxel_leaf_size_m_,
     outlier_filter_enabled_ ? "true" : "false", outlier_mean_k_,
     outlier_stddev_mul_thresh_);
@@ -252,6 +303,14 @@ bool FastLioBridgeNode::preprocessCloud(
     input_xyz, min_range_m_, max_range_m_,
     apply_range_limits, origin_x, origin_y,
     origin_z);
+
+  if (horizontal_fov_filter_enabled_ && horizontal_fov_deg_ < 360.0) {
+    filtered = filterHorizontalFov<pcl::PointXYZ>(
+      filtered,
+      horizontal_fov_center_deg_,
+      horizontal_fov_deg_);
+  }
+
   if (filtered->empty()) {
     // 保留原始 header 和字段结构，只把数据清空，便于订阅端识别这是一帧有效的空结果。
     output = input;

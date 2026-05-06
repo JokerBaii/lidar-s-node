@@ -20,8 +20,8 @@ public:
   /**
    * @brief 构造多源点云融合节点。
    *
-   * 节点以激光点云为主时钟，缓存最近相机点云，在时间容差内执行 TF 对齐、XYZ
-   * 融合、体素去重和统计降噪，最终发布统一坐标系下的融合点云。
+   * 节点以激光点云为主时钟，缓存最近相机点云，在时间容差内执行 TF 对齐、
+   * XYZRGB 融合、体素去重和统计降噪，最终发布统一坐标系下的融合点云。
    */
   explicit CloudFusionNode(const rclcpp::NodeOptions & options = rclcpp::NodeOptions());
 
@@ -41,20 +41,22 @@ private:
   void cameraCloudCallback(sensor_msgs::msg::PointCloud2::ConstSharedPtr msg);
 
   /**
-   * @brief 将激光点云和相机点云融合为去重降噪后的 XYZ 点云。
+   * @brief 将激光点云和相机点云融合为去重降噪后的 XYZRGB 点云。
    *
-   * 算法步骤为：PointCloud2 转 XYZ -> 点集拼接 -> VoxelGrid 空间去重 ->
-   * 可选 StatisticalOutlierRemoval 去除孤立噪声点。
+   * 默认算法步骤为：PointCloud2 转 XYZRGB -> LiDAR/Camera 投票到体素层 ->
+   * 元感知层评估支撑度、颜色稳定性、时间一致性和跨传感器几何一致性 ->
+   * 发布通过元感知评估的体素融合点云。
    */
-  bool mergeCloudsAsXYZ(
+  bool mergeClouds(
     const sensor_msgs::msg::PointCloud2 & lidar_cloud,
     const sensor_msgs::msg::PointCloud2 & camera_cloud,
+    double camera_time_offset_sec,
     sensor_msgs::msg::PointCloud2 & fused_cloud);
 
   /**
-   * @brief 在传感器局部原点上执行距离过滤并输出 XYZ 点云。
+   * @brief 在传感器局部原点上执行距离过滤并输出 XYZRGB 点云。
    */
-  bool rangeFilterCloudAsXYZ(
+  bool rangeFilter(
     const sensor_msgs::msg::PointCloud2 & input_cloud,
     double min_range_m,
     double max_range_m,
@@ -68,7 +70,7 @@ private:
    * 当相机点云未匹配或相机融合关闭时，仍然执行体素降采样和统计降噪，保证
    * 输出点云质量与融合路径一致；距离过滤已在传感器原始坐标系完成。
    */
-  bool postprocessSingleCloudAsXYZ(
+  bool postprocessSingle(
     const sensor_msgs::msg::PointCloud2 & input_cloud,
     sensor_msgs::msg::PointCloud2 & output_cloud);
 
@@ -97,13 +99,20 @@ private:
   double lidar_max_range_m_;  ///< 激光点云保留的最大距离，单位米，0 表示不限制。
   double camera_min_range_m_;  ///< 相机点云保留的最小距离，单位米。
   double camera_max_range_m_;  ///< 相机点云保留的最大距离，单位米，0 表示不限制。
-  std::string lidar_range_origin_frame_id_;  ///< 激光距离过滤使用的原点坐标系。
-  std::string camera_range_origin_frame_id_;  ///< 相机距离过滤使用的原点坐标系。
-  double fusion_voxel_leaf_size_m_;  ///< 融合后体素降采样叶子尺寸，单位米。
-  bool outlier_filter_enabled_;  ///< 是否启用统计离群点滤波。
-  int outlier_mean_k_;  ///< SOR 邻域平均点数参数。
-  double outlier_stddev_mul_thresh_;  ///< SOR 标准差倍数阈值。
-  double stats_log_period_sec_;  ///< 统计日志输出周期，单位秒。
+  std::string lidar_origin_frame_;  ///< 激光距离过滤使用的原点坐标系。
+  std::string camera_origin_frame_;  ///< 相机距离过滤使用的原点坐标系。
+  double voxel_size_m_;  ///< 体素边长，单位米。
+  int min_lidar_pts_;  ///< 生成一个体素输出所需的最小 LiDAR 点数。
+  int min_color_pts_;  ///< 元感知层信任一个颜色观测所需的最小相机点数。
+  int color_search_radius_;  ///< LiDAR 点查询颜色体素时的邻域半径，单位体素。
+  double max_color_stddev_;  ///< 信任颜色体素的最大 RGB 标准差，0 表示不限制。
+  double max_sensor_offset_m_;  ///< LiDAR/Camera 体素质心允许的最大距离，0 表示不限制。
+  double color_time_tol_sec_;  ///< 相机颜色参与上色的时间置信度衰减尺度，单位秒。
+  double min_color_conf_;  ///< 元感知颜色赋值所需的最小综合置信度。
+  bool sor_enabled_;  ///< 是否启用统计离群点滤波。
+  int sor_mean_k_;  ///< SOR 邻域平均点数参数。
+  double sor_stddev_;  ///< SOR 标准差倍数阈值。
+  double log_period_sec_;  ///< 统计日志输出周期，单位秒。
   u64 lidar_received_count_;  ///< 已接收激光点云帧数。
   u64 camera_received_count_;  ///< 已接收相机点云帧数。
   u64 fused_published_count_;  ///< 已发布融合点云帧数。

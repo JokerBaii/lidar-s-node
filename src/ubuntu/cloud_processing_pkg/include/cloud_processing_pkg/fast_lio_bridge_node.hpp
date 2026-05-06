@@ -81,6 +81,9 @@ private:
   bool enable_filtering_;  ///< 是否启用点云预处理过滤。
   double min_range_m_;  ///< 距离过滤最小半径，单位米。
   double max_range_m_;  ///< 距离过滤最大半径，单位米，0 表示不限制最大距离。
+  bool horizontal_fov_filter_enabled_;  ///< 是否启用水平视场角过滤。
+  double horizontal_fov_center_deg_;  ///< 水平视场中心角，单位度。
+  double horizontal_fov_deg_;  ///< 水平视场角宽度，单位度。
   double voxel_leaf_size_m_;  ///< 体素降采样叶子尺寸，单位米。
   bool outlier_filter_enabled_;  ///< 是否启用统计离群点滤波。
   int outlier_mean_k_;  ///< SOR 邻域平均点数参数。

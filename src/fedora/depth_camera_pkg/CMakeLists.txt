@@ -36,6 +36,9 @@ target_include_directories(depth_to_cloud_node PUBLIC
 ament_target_dependencies(depth_to_cloud_node
   rclcpp
   sensor_msgs
+  geometry_msgs
+  tf2
+  tf2_ros
 )
 
 add_executable(depth_camera_node
