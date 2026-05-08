@@ -2,6 +2,7 @@
 #include "cloud_fusion_pkg/cloud_fusion_node.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <cmath>
 #include <functional>
@@ -417,15 +418,39 @@ bool pointFieldInBounds(
 }
 
 /**
+ * @brief 单帧点云的颜色字段布局；每帧解析一次，避免每个点重复遍历字段表。
+ */
+struct ColorFieldLayout
+{
+  const sensor_msgs::msg::PointField * rgb = nullptr;
+  const sensor_msgs::msg::PointField * rgba = nullptr;
+  const sensor_msgs::msg::PointField * r = nullptr;
+  const sensor_msgs::msg::PointField * g = nullptr;
+  const sensor_msgs::msg::PointField * b = nullptr;
+};
+
+ColorFieldLayout detectColorFields(const sensor_msgs::msg::PointCloud2 & input)
+{
+  ColorFieldLayout layout;
+  layout.rgb = findField(input, "rgb");
+  layout.rgba = findField(input, "rgba");
+  layout.r = findField(input, "r");
+  layout.g = findField(input, "g");
+  layout.b = findField(input, "b");
+  return layout;
+}
+
+/**
  * @brief 从 PointCloud2 当前点读取颜色；无颜色时标记为灰色占位。
  */
 bool readPointColor(
   const sensor_msgs::msg::PointCloud2 & input,
+  const ColorFieldLayout & layout,
   std::size_t point_offset,
   pcl::PointXYZRGB & point)
 {
   const auto big_endian = input.is_bigendian;
-  const auto * rgb_field = findField(input, "rgb");
+  const auto * rgb_field = layout.rgb;
   if (rgb_field != nullptr && pointFieldInBounds(input, *rgb_field, point_offset)) {
     if (readPackedRgb(
         input.data.data() + point_offset + rgb_field->offset,
@@ -440,7 +465,7 @@ bool readPointColor(
     }
   }
 
-  const auto * rgba_field = findField(input, "rgba");
+  const auto * rgba_field = layout.rgba;
   if (rgba_field != nullptr && pointFieldInBounds(input, *rgba_field, point_offset)) {
     if (readPackedRgb(
         input.data.data() + point_offset + rgba_field->offset,
@@ -455,9 +480,9 @@ bool readPointColor(
     }
   }
 
-  const auto * r_field = findField(input, "r");
-  const auto * g_field = findField(input, "g");
-  const auto * b_field = findField(input, "b");
+  const auto * r_field = layout.r;
+  const auto * g_field = layout.g;
+  const auto * b_field = layout.b;
   if (r_field != nullptr && g_field != nullptr && b_field != nullptr &&
     pointFieldInBounds(input, *r_field, point_offset) &&
     pointFieldInBounds(input, *g_field, point_offset) &&
@@ -498,6 +523,7 @@ bool toXYZRGBCloud(
   output.clear();
   output.reserve(point_count);
   const auto big_endian = input.is_bigendian;
+  const auto color_layout = detectColorFields(input);
 
   for (u32 row = 0U; row < input.height; ++row) {
     for (u32 col = 0U; col < input.width; ++col) {
@@ -521,7 +547,7 @@ bool toXYZRGBCloud(
       if (!std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z)) {
         continue;
       }
-      readPointColor(input, point_offset, point);
+      readPointColor(input, color_layout, point_offset, point);
       output.push_back(point);
     }
   }
@@ -1294,8 +1320,8 @@ void CloudFusionNode::cameraCloudCallback(sensor_msgs::msg::PointCloud2::ConstSh
 {
   ++camera_received_count_;
   std::lock_guard<std::mutex> lock(camera_mutex_);
-  latest_camera_cloud_ = *msg;
-  has_camera_cloud_ = true;
+  latest_camera_cloud_ = std::move(msg);
+  has_camera_cloud_ = latest_camera_cloud_ != nullptr;
 }
 
 bool CloudFusionNode::mergeClouds(
@@ -1465,6 +1491,7 @@ bool CloudFusionNode::postprocessSingle(
 
 void CloudFusionNode::lidarCloudCallback(sensor_msgs::msg::PointCloud2::ConstSharedPtr msg)
 {
+  const auto callback_start = std::chrono::steady_clock::now();
   ++lidar_received_count_;
 
   sensor_msgs::msg::PointCloud2 range_filtered_lidar;
@@ -1480,21 +1507,25 @@ void CloudFusionNode::lidarCloudCallback(sensor_msgs::msg::PointCloud2::ConstSha
     lidar_input = &range_filtered_lidar;
   }
 
-  sensor_msgs::msg::PointCloud2 lidar_cloud;
-  if (!transformer_->transform(*lidar_input, output_frame_id_, lidar_cloud)) {
-    return;
+  sensor_msgs::msg::PointCloud2 transformed_lidar;
+  const sensor_msgs::msg::PointCloud2 * lidar_cloud = lidar_input;
+  if (!output_frame_id_.empty() && lidar_input->header.frame_id != output_frame_id_) {
+    if (!transformer_->transform(*lidar_input, output_frame_id_, transformed_lidar)) {
+      return;
+    }
+    lidar_cloud = &transformed_lidar;
   }
 
-  sensor_msgs::msg::PointCloud2 camera_snapshot;
+  sensor_msgs::msg::PointCloud2::ConstSharedPtr camera_snapshot;
   bool use_camera = false;
   double camera_time_offset_sec = 0.0;
 
   if (enable_camera_fusion_) {
-    // 只在互斥区里复制最新相机帧；后续 TF 和 PCL 处理都使用快照，避免阻塞相机回调。
+    // 只在互斥区里复制共享指针；后续 TF 和 PCL 处理都使用同一帧只读点云。
     std::lock_guard<std::mutex> lock(camera_mutex_);
-    if (has_camera_cloud_) {
+    if (has_camera_cloud_ && latest_camera_cloud_) {
       const rclcpp::Time lidar_stamp(msg->header.stamp);
-      const rclcpp::Time camera_stamp(latest_camera_cloud_.header.stamp);
+      const rclcpp::Time camera_stamp(latest_camera_cloud_->header.stamp);
       if (sync_policy_.isWithinTolerance(lidar_stamp, camera_stamp)) {
         camera_time_offset_sec =
           std::abs(static_cast<double>((camera_stamp - lidar_stamp).nanoseconds())) * 1.0e-9;
@@ -1516,20 +1547,20 @@ void CloudFusionNode::lidarCloudCallback(sensor_msgs::msg::PointCloud2::ConstSha
     sensor_msgs::msg::PointCloud2 transformed_camera;
     // 相机和雷达分别先按各自原点过滤，再统一变换到雷达输出帧做融合。
     const bool camera_ready = rangeFilter(
-      camera_snapshot,
+      *camera_snapshot,
       camera_min_range_m_,
       camera_max_range_m_,
       camera_origin_frame_,
       "camera",
       range_filtered_camera) &&
       transformer_->transform(
-      range_filtered_camera, lidar_cloud.header.frame_id,
+      range_filtered_camera, lidar_cloud->header.frame_id,
       transformed_camera);
     if (camera_ready) {
       boundary_camera_cloud = transformed_camera;
       boundary_camera_cloud_ptr = &boundary_camera_cloud;
       boundary_decision = analyzeBoundaryWitnessMesh(
-        lidar_cloud,
+        *lidar_cloud,
         boundary_camera_cloud_ptr,
         camera_time_offset_sec);
     }
@@ -1542,30 +1573,32 @@ void CloudFusionNode::lidarCloudCallback(sensor_msgs::msg::PointCloud2::ConstSha
         "BWM suppressed camera fusion: suppressed=%llu reason='%s'",
         static_cast<unsigned long long>(boundary_witness_suppressed_camera_count_),
         boundary_decision.reason.c_str());
-      if (!postprocessSingle(lidar_cloud, output_cloud)) {
-        output_cloud = std::move(lidar_cloud);
+      if (!postprocessSingle(*lidar_cloud, output_cloud)) {
+        output_cloud = *lidar_cloud;
       }
     } else if (camera_ready &&
       mergeClouds(
-        lidar_cloud, transformed_camera, camera_time_offset_sec, boundary_decision,
+        *lidar_cloud, transformed_camera, camera_time_offset_sec, boundary_decision,
         output_cloud))
     {
       output_cloud.header.stamp = msg->header.stamp;
-      output_cloud.header.frame_id = lidar_cloud.header.frame_id;
+      output_cloud.header.frame_id = lidar_cloud->header.frame_id;
     } else {
       // 相机侧失败不影响主雷达链路，退化为单源点云输出。
-      if (!postprocessSingle(lidar_cloud, output_cloud)) {
-        output_cloud = std::move(lidar_cloud);
+      if (!postprocessSingle(*lidar_cloud, output_cloud)) {
+        output_cloud = *lidar_cloud;
       }
     }
   } else {
-    if (!postprocessSingle(lidar_cloud, output_cloud)) {
-      output_cloud = std::move(lidar_cloud);
+    if (!postprocessSingle(*lidar_cloud, output_cloud)) {
+      output_cloud = *lidar_cloud;
     }
   }
 
   fused_cloud_pub_->publish(output_cloud);
   ++fused_published_count_;
+  const auto process_ms = std::chrono::duration<double, std::milli>(
+    std::chrono::steady_clock::now() - callback_start).count();
   if (log_period_sec_ > 0.0) {
     RCLCPP_INFO_THROTTLE(
       get_logger(),
@@ -1573,12 +1606,13 @@ void CloudFusionNode::lidarCloudCallback(sensor_msgs::msg::PointCloud2::ConstSha
       std::max(
         1,
         static_cast<int>(log_period_sec_ * 1000.0)),
-      "融合统计: lidar=%llu camera=%llu published=%llu unmatched_lidar=%llu output_points=%u bwm_adaptive=%llu bwm_suppressed=%llu",
+      "融合统计: lidar=%llu camera=%llu published=%llu unmatched_lidar=%llu output_points=%u process_ms=%.2f bwm_adaptive=%llu bwm_suppressed=%llu",
       static_cast<unsigned long long>(lidar_received_count_),
       static_cast<unsigned long long>(camera_received_count_),
       static_cast<unsigned long long>(fused_published_count_),
       static_cast<unsigned long long>(unmatched_lidar_count_),
       output_cloud.width * output_cloud.height,
+      process_ms,
       static_cast<unsigned long long>(boundary_witness_adaptive_frame_count_),
       static_cast<unsigned long long>(boundary_witness_suppressed_camera_count_));
   }

@@ -111,7 +111,7 @@ private:
   SyncPolicy sync_policy_;  ///< 激光与相机点云时间同步策略。
 
   mutable std::mutex camera_mutex_;  ///< 保护相机点云快照的互斥锁。
-  sensor_msgs::msg::PointCloud2 latest_camera_cloud_;  ///< 最近一次收到的相机点云。
+  sensor_msgs::msg::PointCloud2::ConstSharedPtr latest_camera_cloud_;  ///< 最近一次收到的相机点云。
   bool has_camera_cloud_;  ///< 是否已经收到可用于匹配的相机点云。
 
   std::string output_frame_id_;  ///< 融合输出目标坐标系，空值表示沿用激光点云坐标系。

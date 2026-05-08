@@ -1,6 +1,7 @@
 #include "cloud_processing_pkg/fast_lio_bridge_node.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <exception>
 #include <limits>
@@ -355,6 +356,7 @@ bool FastLioBridgeNode::preprocessCloud(
 void FastLioBridgeNode::cloudCallback(
   sensor_msgs::msg::PointCloud2::ConstSharedPtr msg)
 {
+  const auto callback_start = std::chrono::steady_clock::now();
   ++received_cloud_count_;
 
   sensor_msgs::msg::PointCloud2 processed_source_cloud;
@@ -370,12 +372,15 @@ void FastLioBridgeNode::cloudCallback(
     return;
   }
 
+  const auto process_ms = std::chrono::duration<double, std::milli>(
+    std::chrono::steady_clock::now() - callback_start).count();
   if (stats_log_period_sec_ > 0.0) {
     RCLCPP_INFO_THROTTLE(
       get_logger(), *get_clock(),
       std::max(1, static_cast<int>(stats_log_period_sec_ * 1000.0)),
-      "FAST-LIO 桥接统计: in=%u out=%u received=%llu published=%llu dropped=%llu",
+      "FAST-LIO 桥接统计: in=%u out=%u process_ms=%.2f received=%llu published=%llu dropped=%llu",
       msg->width * msg->height, cloud->width * cloud->height,
+      process_ms,
       static_cast<unsigned long long>(received_cloud_count_),
       static_cast<unsigned long long>(published_cloud_count_),
       static_cast<unsigned long long>(dropped_cloud_count_));

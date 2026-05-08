@@ -1,6 +1,7 @@
 #include "depth_camera_pkg/depth_to_cloud_node.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <functional>
@@ -504,6 +505,7 @@ int DepthToCloudNode::effectivePixelStep(u32 width, u32 height) const
 void DepthToCloudNode::depthImageCallback(
   const sensor_msgs::msg::Image::SharedPtr msg)
 {
+  const auto callback_start = std::chrono::steady_clock::now();
   if (!publish_cloud_) {
     return;
   }
@@ -820,6 +822,8 @@ void DepthToCloudNode::depthImageCallback(
     }
   }
 
+  const auto process_ms = std::chrono::duration<double, std::milli>(
+    std::chrono::steady_clock::now() - callback_start).count();
   if (stats_log_period_sec_ > 0.0) {
     RCLCPP_INFO_THROTTLE(
       get_logger(),
@@ -827,13 +831,14 @@ void DepthToCloudNode::depthImageCallback(
       std::max(
         1,
         static_cast<int>(stats_log_period_sec_ * 1000.0)),
-      "深度点云统计: valid=%zu colored=%zu invalid=%zu range_rejected=%zu color_rejected=%zu stride=%d frame='%s'",
+      "深度点云统计: valid=%zu colored=%zu invalid=%zu range_rejected=%zu color_rejected=%zu stride=%d process_ms=%.2f frame='%s'",
       valid_points,
       colored_points,
       invalid_count,
       range_drops,
       color_drops,
       step,
+      process_ms,
       cloud.header.frame_id.c_str());
   }
 
