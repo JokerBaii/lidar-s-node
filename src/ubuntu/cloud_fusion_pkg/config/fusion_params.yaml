@@ -41,3 +41,18 @@ cloud_fusion_node:
     sor_mean_k: 12
     sor_stddev_mul_thresh: 1.0
     statistics_log_period_sec: 5.0
+
+    # Boundary Witness Mesh：把 LiDAR/Camera 当前边界压缩为 SOUND sketch，
+    # 只在 sketch 提示风险时触发 exactification 和 separator 合成日志。
+    enable_boundary_witness_mesh: true
+    boundary_witness_axis: x
+    boundary_witness_frame_stride: 10
+    boundary_witness_eps_boundary_m: 0.05
+    boundary_witness_eps_resource: 0.03
+    boundary_witness_shared_capacity: 1.25
+    boundary_witness_min_gap_m: 0.02
+    boundary_witness_weak_safety_threshold: 0.12
+    boundary_witness_resource_point_capacity: 120000.0
+    boundary_witness_min_support_points: 1000.0
+    boundary_witness_separator_shrink_ratio: 0.72
+    boundary_witness_log_period_sec: 5.0

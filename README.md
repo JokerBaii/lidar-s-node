@@ -106,6 +106,11 @@ multi_sensor_mapping_ws/
 | `src/ubuntu/third_party/FAST_LIO_ROS2` | 第三方 FAST-LIO2 ROS 2 建图包，ROS 包名为 `fast_lio`。 |
 | `src/ubuntu/third_party/livox_ros_driver2` | 第三方 Livox ROS Driver 2，ROS 包名为 `livox_ros_driver2`。 |
 
+`cloud_fusion_pkg` 已集成 Boundary Witness Mesh 边界见证方法：融合节点可将
+LiDAR/Camera 当前边界压缩为 SOUND sketch， sketch 命中风险时触发 exactification
+和 separator synthesis 日志；独立示例可通过
+`ros2 run cloud_fusion_pkg boundary_witness_mesh_demo` 运行。
+
 ## 自定义接口
 
 接口定义位于 `src/ubuntu/robot_interfaces/`。

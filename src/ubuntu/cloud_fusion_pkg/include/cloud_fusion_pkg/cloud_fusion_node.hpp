@@ -4,6 +4,7 @@
 #include <mutex>
 #include <string>
 
+#include "cloud_fusion_pkg/boundary_witness_mesh.hpp"
 #include "cloud_fusion_pkg/cloud_transformer.hpp"
 #include "cloud_fusion_pkg/sync_policy.hpp"
 #include "cloud_fusion_pkg/types.hpp"
@@ -79,6 +80,14 @@ private:
    */
   void publishModelCloud(const sensor_msgs::msg::PointCloud2 & cloud);
 
+  /**
+   * @brief 用边界见证协议对当前 LiDAR/Camera 占用边界做轻量冲突扫描。
+   */
+  void evaluateBoundaryWitnessMesh(
+    const sensor_msgs::msg::PointCloud2 & lidar_cloud,
+    const sensor_msgs::msg::PointCloud2 * camera_cloud,
+    double camera_time_offset_sec);
+
   rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr lidar_cloud_sub_;  ///< 激光点云订阅器。
   rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr camera_cloud_sub_;  ///< 相机点云订阅器。
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr fused_cloud_pub_;  ///< 融合点云发布器。
@@ -113,10 +122,24 @@ private:
   int sor_mean_k_;  ///< SOR 邻域平均点数参数。
   double sor_stddev_;  ///< SOR 标准差倍数阈值。
   double log_period_sec_;  ///< 统计日志输出周期，单位秒。
+  bool enable_boundary_witness_mesh_;  ///< 是否启用边界见证协议运行时监测。
+  std::string boundary_witness_axis_;  ///< 生成边界 sketch 使用的投影轴。
+  int boundary_witness_frame_stride_;  ///< 每隔多少帧执行一次边界见证扫描。
+  double boundary_witness_eps_boundary_m_;  ///< sketch 边界认证误差，单位米。
+  double boundary_witness_eps_resource_;  ///< sketch 资源认证误差。
+  double boundary_witness_shared_capacity_;  ///< 两个边缘 witness 共享资源容量。
+  double boundary_witness_min_gap_m_;  ///< separator 要求的最小边界间隙，单位米。
+  double boundary_witness_weak_safety_threshold_;  ///< sketch 冲突扫描使用的弱安全阈值。
+  double boundary_witness_resource_points_;  ///< 资源归一化参考点数。
+  double boundary_witness_min_support_points_;  ///< 安全裕度达到 1 所需的最小点数。
+  double boundary_witness_shrink_ratio_;  ///< 合成备选 separator 时使用的边界收缩比例。
+  double boundary_witness_log_period_sec_;  ///< 边界见证日志节流周期，单位秒。
   u64 lidar_received_count_;  ///< 已接收激光点云帧数。
   u64 camera_received_count_;  ///< 已接收相机点云帧数。
   u64 fused_published_count_;  ///< 已发布融合点云帧数。
   u64 unmatched_lidar_count_;  ///< 未匹配到相机点云的激光帧数。
+  u64 boundary_witness_scan_count_;  ///< 已执行边界见证扫描次数。
+  u64 boundary_witness_conflict_count_;  ///< 已检测到的边界见证冲突次数。
   u32 cloud_id_;  ///< ModelCloud 自增编号。
 };
 
