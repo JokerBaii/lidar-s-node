@@ -29,10 +29,6 @@ add_executable(cloud_fusion_node
   src/sync_policy.cpp
 )
 
-add_executable(boundary_witness_mesh_demo
-  src/boundary_witness_mesh_demo.cpp
-)
-
 set_target_properties(boundary_witness_mesh PROPERTIES
   CXX_STANDARD 17
   CXX_STANDARD_REQUIRED ON
@@ -40,12 +36,6 @@ set_target_properties(boundary_witness_mesh PROPERTIES
 )
 
 set_target_properties(cloud_fusion_node PROPERTIES
-  CXX_STANDARD 17
-  CXX_STANDARD_REQUIRED ON
-  CXX_EXTENSIONS OFF
-)
-
-set_target_properties(boundary_witness_mesh_demo PROPERTIES
   CXX_STANDARD 17
   CXX_STANDARD_REQUIRED ON
   CXX_EXTENSIONS OFF
@@ -62,10 +52,6 @@ target_include_directories(cloud_fusion_node PUBLIC
 )
 
 target_link_libraries(cloud_fusion_node
-  boundary_witness_mesh
-)
-
-target_link_libraries(boundary_witness_mesh_demo
   boundary_witness_mesh
 )
 
@@ -93,7 +79,6 @@ install(
 install(
   TARGETS
     cloud_fusion_node
-    boundary_witness_mesh_demo
   DESTINATION lib/${PROJECT_NAME}
 )
 

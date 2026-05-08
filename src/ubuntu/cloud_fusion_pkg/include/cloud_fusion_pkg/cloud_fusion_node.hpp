@@ -27,6 +27,20 @@ public:
   explicit CloudFusionNode(const rclcpp::NodeOptions & options = rclcpp::NodeOptions());
 
 private:
+  struct BoundaryWitnessDecision
+  {
+    bool scanned = false;
+    bool conflict = false;
+    bool adaptive = false;
+    bool suppress_camera = false;
+    double min_conf_multiplier = 1.0;
+    double sensor_gap_multiplier = 1.0;
+    double frame_score_multiplier = 1.0;
+    double objective = 0.0;
+    double total_shrink = 0.0;
+    std::string reason;
+  };
+
   /**
    * @brief 处理一帧激光点云并触发融合发布。
    *
@@ -52,6 +66,7 @@ private:
     const sensor_msgs::msg::PointCloud2 & lidar_cloud,
     const sensor_msgs::msg::PointCloud2 & camera_cloud,
     double camera_time_offset_sec,
+    const BoundaryWitnessDecision & boundary_decision,
     sensor_msgs::msg::PointCloud2 & fused_cloud);
 
   /**
@@ -81,9 +96,9 @@ private:
   void publishModelCloud(const sensor_msgs::msg::PointCloud2 & cloud);
 
   /**
-   * @brief 用边界见证协议对当前 LiDAR/Camera 占用边界做轻量冲突扫描。
+   * @brief 用边界见证协议生成当前帧的自适应融合决策。
    */
-  void evaluateBoundaryWitnessMesh(
+  BoundaryWitnessDecision analyzeBoundaryWitnessMesh(
     const sensor_msgs::msg::PointCloud2 & lidar_cloud,
     const sensor_msgs::msg::PointCloud2 * camera_cloud,
     double camera_time_offset_sec);
@@ -134,12 +149,22 @@ private:
   double boundary_witness_min_support_points_;  ///< 安全裕度达到 1 所需的最小点数。
   double boundary_witness_shrink_ratio_;  ///< 合成备选 separator 时使用的边界收缩比例。
   double boundary_witness_log_period_sec_;  ///< 边界见证日志节流周期，单位秒。
+  bool boundary_witness_adaptive_control_;  ///< 是否让边界见证结果反向调节融合策略。
+  int boundary_witness_adaptive_cooldown_frames_;  ///< 风险命中后继续收紧融合的帧数。
+  double boundary_witness_conflict_min_conf_multiplier_;  ///< 风险帧颜色置信阈值倍率。
+  double boundary_witness_conflict_sensor_gap_multiplier_;  ///< 风险帧几何容差倍率。
+  double boundary_witness_hard_skip_shrink_m_;  ///< 平均收缩超过该值时跳过相机证据。
+  double boundary_witness_hard_skip_resource_;  ///< 资源压力超过该值时跳过相机证据。
+  int boundary_witness_cooldown_remaining_;  ///< 当前剩余自适应冷却帧数。
+  BoundaryWitnessDecision boundary_witness_last_decision_;  ///< 冷却期复用的上一风险决策。
   u64 lidar_received_count_;  ///< 已接收激光点云帧数。
   u64 camera_received_count_;  ///< 已接收相机点云帧数。
   u64 fused_published_count_;  ///< 已发布融合点云帧数。
   u64 unmatched_lidar_count_;  ///< 未匹配到相机点云的激光帧数。
   u64 boundary_witness_scan_count_;  ///< 已执行边界见证扫描次数。
   u64 boundary_witness_conflict_count_;  ///< 已检测到的边界见证冲突次数。
+  u64 boundary_witness_adaptive_frame_count_;  ///< 已应用边界见证自适应控制的帧数。
+  u64 boundary_witness_suppressed_camera_count_;  ///< 已跳过相机证据的风险帧数。
   u32 cloud_id_;  ///< ModelCloud 自增编号。
 };
 

@@ -957,22 +957,54 @@ BoundaryWitnessSummary summarizeBoundaryWitnessCloud(
   double min_support_points,
   double safety_scale)
 {
-  pcl::PointCloud<pcl::PointXYZRGB> xyzrgb;
   BoundaryWitnessSummary summary;
-  if (!toXYZRGBCloud(cloud, xyzrgb) || xyzrgb.empty()) {
+  const auto * x_field = findField(cloud, "x");
+  const auto * y_field = findField(cloud, "y");
+  const auto * z_field = findField(cloud, "z");
+  if (x_field == nullptr || y_field == nullptr || z_field == nullptr ||
+    cloud.point_step == 0U || cloud.data.empty())
+  {
     return summary;
   }
 
   double min_projection = std::numeric_limits<double>::infinity();
   double max_projection = -std::numeric_limits<double>::infinity();
-  for (const auto & point : xyzrgb.points) {
-    if (!std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z)) {
-      continue;
+  for (u32 row = 0U; row < cloud.height; ++row) {
+    const size_t row_offset = static_cast<size_t>(row) * cloud.row_step;
+    for (u32 col = 0U; col < cloud.width; ++col) {
+      const size_t point_offset = row_offset + static_cast<size_t>(col) * cloud.point_step;
+      if (point_offset + cloud.point_step > cloud.data.size()) {
+        continue;
+      }
+      if (!pointFieldInBounds(cloud, *x_field, point_offset) ||
+        !pointFieldInBounds(cloud, *y_field, point_offset) ||
+        !pointFieldInBounds(cloud, *z_field, point_offset))
+      {
+        continue;
+      }
+
+      const u8 * point_data = cloud.data.data();
+      pcl::PointXYZRGB point;
+      point.x = static_cast<float>(
+        readNumericField(
+          point_data + point_offset + x_field->offset, *x_field,
+          cloud.is_bigendian));
+      point.y = static_cast<float>(
+        readNumericField(
+          point_data + point_offset + y_field->offset, *y_field,
+          cloud.is_bigendian));
+      point.z = static_cast<float>(
+        readNumericField(
+          point_data + point_offset + z_field->offset, *z_field,
+          cloud.is_bigendian));
+      if (!std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z)) {
+        continue;
+      }
+      const double projection = projectBoundaryWitnessPoint(point, axis);
+      min_projection = std::min(min_projection, projection);
+      max_projection = std::max(max_projection, projection);
+      ++summary.point_count;
     }
-    const double projection = projectBoundaryWitnessPoint(point, axis);
-    min_projection = std::min(min_projection, projection);
-    max_projection = std::max(max_projection, projection);
-    ++summary.point_count;
   }
 
   if (summary.point_count == 0U || !std::isfinite(min_projection) ||
@@ -995,6 +1027,25 @@ BoundaryWitnessSummary summarizeBoundaryWitnessCloud(
     0.0,
     1.0);
   return summary;
+}
+
+double maxBoundaryWitnessResourcePressure(
+  const std::vector<boundary_witness::WitnessSketch> & sketches)
+{
+  double pressure = 0.0;
+  for (size_t i = 0; i < sketches.size(); ++i) {
+    for (size_t j = i + 1U; j < sketches.size(); ++j) {
+      const size_t steps = std::min(
+        sketches[i].resource_lo_hi.size(),
+        sketches[j].resource_lo_hi.size());
+      for (size_t k = 0; k < steps; ++k) {
+        pressure = std::max(
+          pressure,
+          sketches[i].resource_lo_hi[k].hi + sketches[j].resource_lo_hi[k].hi);
+      }
+    }
+  }
+  return pressure;
 }
 
 void addRuntimeBoundaryWitnessPlans(
@@ -1047,6 +1098,8 @@ CloudFusionNode::CloudFusionNode(const rclcpp::NodeOptions & options)
   unmatched_lidar_count_(0),
   boundary_witness_scan_count_(0),
   boundary_witness_conflict_count_(0),
+  boundary_witness_adaptive_frame_count_(0),
+  boundary_witness_suppressed_camera_count_(0),
   cloud_id_(0)
 {
   const auto lidar_cloud_topic =
@@ -1104,6 +1157,18 @@ CloudFusionNode::CloudFusionNode(const rclcpp::NodeOptions & options)
     declare_parameter<double>("boundary_witness_separator_shrink_ratio", 0.72);
   boundary_witness_log_period_sec_ =
     declare_parameter<double>("boundary_witness_log_period_sec", 5.0);
+  boundary_witness_adaptive_control_ =
+    declare_parameter<bool>("boundary_witness_adaptive_control", true);
+  boundary_witness_adaptive_cooldown_frames_ =
+    declare_parameter<int>("boundary_witness_adaptive_cooldown_frames", 5);
+  boundary_witness_conflict_min_conf_multiplier_ =
+    declare_parameter<double>("boundary_witness_conflict_min_conf_multiplier", 2.5);
+  boundary_witness_conflict_sensor_gap_multiplier_ =
+    declare_parameter<double>("boundary_witness_conflict_sensor_gap_multiplier", 0.65);
+  boundary_witness_hard_skip_shrink_m_ =
+    declare_parameter<double>("boundary_witness_hard_skip_shrink_m", 0.50);
+  boundary_witness_hard_skip_resource_ =
+    declare_parameter<double>("boundary_witness_hard_skip_resource", 1.80);
 
   lidar_min_range_m_ = std::max(0.0, lidar_min_range_m_);
   camera_min_range_m_ = std::max(0.0, camera_min_range_m_);
@@ -1151,6 +1216,15 @@ CloudFusionNode::CloudFusionNode(const rclcpp::NodeOptions & options)
   boundary_witness_min_support_points_ = std::max(1.0, boundary_witness_min_support_points_);
   boundary_witness_shrink_ratio_ = std::clamp(boundary_witness_shrink_ratio_, 0.1, 1.0);
   boundary_witness_log_period_sec_ = std::max(0.0, boundary_witness_log_period_sec_);
+  boundary_witness_adaptive_cooldown_frames_ =
+    std::max(0, boundary_witness_adaptive_cooldown_frames_);
+  boundary_witness_conflict_min_conf_multiplier_ =
+    std::max(1.0, boundary_witness_conflict_min_conf_multiplier_);
+  boundary_witness_conflict_sensor_gap_multiplier_ =
+    std::clamp(boundary_witness_conflict_sensor_gap_multiplier_, 0.05, 1.0);
+  boundary_witness_hard_skip_shrink_m_ = std::max(0.0, boundary_witness_hard_skip_shrink_m_);
+  boundary_witness_hard_skip_resource_ = std::max(0.0, boundary_witness_hard_skip_resource_);
+  boundary_witness_cooldown_remaining_ = 0;
 
   transformer_ = std::make_unique<CloudTransformer>(*this);
 
@@ -1202,14 +1276,15 @@ CloudFusionNode::CloudFusionNode(const rclcpp::NodeOptions & options)
     camera_origin_frame_.empty() ? "<cloud_origin>" : camera_origin_frame_.c_str());
   RCLCPP_INFO(
     get_logger(),
-    "boundary witness mesh=%s(axis=%s,stride=%d,epsB=%.3f,epsR=%.3f,capacity=%.2f,min_gap=%.3f)",
+    "boundary witness mesh=%s(axis=%s,stride=%d,epsB=%.3f,epsR=%.3f,capacity=%.2f,min_gap=%.3f,adaptive=%s)",
     enable_boundary_witness_mesh_ ? "enabled" : "disabled",
     boundary_witness_axis_.c_str(),
     boundary_witness_frame_stride_,
     boundary_witness_eps_boundary_m_,
     boundary_witness_eps_resource_,
     boundary_witness_shared_capacity_,
-    boundary_witness_min_gap_m_);
+    boundary_witness_min_gap_m_,
+    boundary_witness_adaptive_control_ ? "true" : "false");
 }
 
 void CloudFusionNode::cameraCloudCallback(sensor_msgs::msg::PointCloud2::ConstSharedPtr msg)
@@ -1224,6 +1299,7 @@ bool CloudFusionNode::mergeClouds(
   const sensor_msgs::msg::PointCloud2 & lidar_cloud,
   const sensor_msgs::msg::PointCloud2 & camera_cloud,
   double camera_time_offset_sec,
+  const BoundaryWitnessDecision & boundary_decision,
   sensor_msgs::msg::PointCloud2 & fused_cloud)
 {
   pcl::PointCloud<pcl::PointXYZRGB> lidar_xyzrgb;
@@ -1244,9 +1320,25 @@ bool CloudFusionNode::mergeClouds(
     static_cast<u32>(min_color_pts_),
     color_search_radius_,
     max_color_stddev_,
-    max_sensor_offset_m_,
-    timeScore(camera_time_offset_sec, color_time_tol_sec_),
-    min_color_conf_};
+    max_sensor_offset_m_ * boundary_decision.sensor_gap_multiplier,
+    std::clamp(
+      timeScore(camera_time_offset_sec, color_time_tol_sec_) *
+      boundary_decision.frame_score_multiplier,
+      0.0,
+      1.0),
+    std::clamp(min_color_conf_ * boundary_decision.min_conf_multiplier, 0.0, 1.0)};
+
+  if (boundary_decision.adaptive) {
+    RCLCPP_DEBUG_THROTTLE(
+      get_logger(),
+      *get_clock(),
+      std::max(1, static_cast<int>(boundary_witness_log_period_sec_ * 1000.0)),
+      "BWM adaptive fusion: min_conf=%.3f sensor_gap=%.3f frame_score=%.3f reason='%s'",
+      tuning.min_conf,
+      tuning.max_sensor_gap,
+      tuning.frame_score,
+      boundary_decision.reason.c_str());
+  }
 
   const pcl::PointCloud<pcl::PointXYZRGB> * camera_ptr = nullptr;
   if (tuning.voxel <= 0.0 || canUseCameraEvidence(tuning)) {
@@ -1415,6 +1507,7 @@ void CloudFusionNode::lidarCloudCallback(sensor_msgs::msg::PointCloud2::ConstSha
   sensor_msgs::msg::PointCloud2 output_cloud;
   sensor_msgs::msg::PointCloud2 boundary_camera_cloud;
   const sensor_msgs::msg::PointCloud2 * boundary_camera_cloud_ptr = nullptr;
+  BoundaryWitnessDecision boundary_decision;
   if (use_camera) {
     sensor_msgs::msg::PointCloud2 range_filtered_camera;
     sensor_msgs::msg::PointCloud2 transformed_camera;
@@ -1432,9 +1525,27 @@ void CloudFusionNode::lidarCloudCallback(sensor_msgs::msg::PointCloud2::ConstSha
     if (camera_ready) {
       boundary_camera_cloud = transformed_camera;
       boundary_camera_cloud_ptr = &boundary_camera_cloud;
+      boundary_decision = analyzeBoundaryWitnessMesh(
+        lidar_cloud,
+        boundary_camera_cloud_ptr,
+        camera_time_offset_sec);
     }
-    if (camera_ready &&
-      mergeClouds(lidar_cloud, transformed_camera, camera_time_offset_sec, output_cloud))
+    if (boundary_decision.suppress_camera) {
+      ++boundary_witness_suppressed_camera_count_;
+      RCLCPP_WARN_THROTTLE(
+        get_logger(),
+        *get_clock(),
+        std::max(1, static_cast<int>(boundary_witness_log_period_sec_ * 1000.0)),
+        "BWM suppressed camera fusion: suppressed=%llu reason='%s'",
+        static_cast<unsigned long long>(boundary_witness_suppressed_camera_count_),
+        boundary_decision.reason.c_str());
+      if (!postprocessSingle(lidar_cloud, output_cloud)) {
+        output_cloud = std::move(lidar_cloud);
+      }
+    } else if (camera_ready &&
+      mergeClouds(
+        lidar_cloud, transformed_camera, camera_time_offset_sec, boundary_decision,
+        output_cloud))
     {
       output_cloud.header.stamp = msg->header.stamp;
       output_cloud.header.frame_id = lidar_cloud.header.frame_id;
@@ -1452,36 +1563,52 @@ void CloudFusionNode::lidarCloudCallback(sensor_msgs::msg::PointCloud2::ConstSha
 
   fused_cloud_pub_->publish(output_cloud);
   ++fused_published_count_;
-  evaluateBoundaryWitnessMesh(lidar_cloud, boundary_camera_cloud_ptr, camera_time_offset_sec);
   if (log_period_sec_ > 0.0) {
     RCLCPP_INFO_THROTTLE(
       get_logger(),
       *get_clock(),
-      std::max(1, static_cast<int>(log_period_sec_ * 1000.0)),
-      "融合统计: lidar=%llu camera=%llu published=%llu unmatched_lidar=%llu output_points=%u",
+      std::max(
+        1,
+        static_cast<int>(log_period_sec_ * 1000.0)),
+      "融合统计: lidar=%llu camera=%llu published=%llu unmatched_lidar=%llu output_points=%u bwm_adaptive=%llu bwm_suppressed=%llu",
       static_cast<unsigned long long>(lidar_received_count_),
       static_cast<unsigned long long>(camera_received_count_),
       static_cast<unsigned long long>(fused_published_count_),
       static_cast<unsigned long long>(unmatched_lidar_count_),
-      output_cloud.width * output_cloud.height);
+      output_cloud.width * output_cloud.height,
+      static_cast<unsigned long long>(boundary_witness_adaptive_frame_count_),
+      static_cast<unsigned long long>(boundary_witness_suppressed_camera_count_));
   }
   publishModelCloud(output_cloud);
 }
 
-void CloudFusionNode::evaluateBoundaryWitnessMesh(
+CloudFusionNode::BoundaryWitnessDecision CloudFusionNode::analyzeBoundaryWitnessMesh(
   const sensor_msgs::msg::PointCloud2 & lidar_cloud,
   const sensor_msgs::msg::PointCloud2 * camera_cloud,
   double camera_time_offset_sec)
 {
-  if (!enable_boundary_witness_mesh_) {
-    return;
-  }
-  if (boundary_witness_frame_stride_ > 1 &&
-    fused_published_count_ % static_cast<u64>(boundary_witness_frame_stride_) != 0U)
-  {
-    return;
+  BoundaryWitnessDecision decision;
+  if (!enable_boundary_witness_mesh_ || camera_cloud == nullptr) {
+    return decision;
   }
 
+  const bool scan_frame =
+    boundary_witness_frame_stride_ <= 1 ||
+    fused_published_count_ % static_cast<u64>(boundary_witness_frame_stride_) == 0U;
+  if (!scan_frame) {
+    if (boundary_witness_adaptive_control_ && boundary_witness_cooldown_remaining_ > 0) {
+      decision = boundary_witness_last_decision_;
+      decision.scanned = false;
+      decision.adaptive = true;
+      decision.reason = boundary_witness_last_decision_.reason + " (cooldown)";
+      --boundary_witness_cooldown_remaining_;
+      ++boundary_witness_adaptive_frame_count_;
+      return decision;
+    }
+    return decision;
+  }
+
+  decision.scanned = true;
   std::vector<boundary_witness::EdgeNode> edges;
   std::map<int, int> default_plan;
   size_t camera_point_count = 0U;
@@ -1527,7 +1654,7 @@ void CloudFusionNode::evaluateBoundaryWitnessMesh(
   }
 
   if (edges.size() < 2U) {
-    return;
+    return decision;
   }
 
   ++boundary_witness_scan_count_;
@@ -1547,6 +1674,8 @@ void CloudFusionNode::evaluateBoundaryWitnessMesh(
     boundary_witness_weak_safety_threshold_);
   const auto conflicts = coordinator.detectConflicts(sketches);
   if (conflicts.empty()) {
+    boundary_witness_cooldown_remaining_ = 0;
+    boundary_witness_last_decision_ = BoundaryWitnessDecision{};
     RCLCPP_DEBUG_THROTTLE(
       get_logger(),
       *get_clock(),
@@ -1556,9 +1685,10 @@ void CloudFusionNode::evaluateBoundaryWitnessMesh(
       lidar_summary.point_count,
       camera_point_count,
       boundary_witness_axis_.c_str());
-    return;
+    return decision;
   }
 
+  decision.conflict = true;
   ++boundary_witness_conflict_count_;
   const auto frontier = coordinator.exactificationFrontier(conflicts);
   std::map<int, boundary_witness::ExactWitness> exacts;
@@ -1570,6 +1700,7 @@ void CloudFusionNode::evaluateBoundaryWitnessMesh(
     }
   }
   const auto policy = coordinator.synthesize(edges, conflicts, exacts, default_plan);
+  const double resource_pressure = maxBoundaryWitnessResourcePressure(sketches);
 
   std::ostringstream cert_summary;
   for (size_t i = 0; i < conflicts.size(); ++i) {
@@ -1580,19 +1711,51 @@ void CloudFusionNode::evaluateBoundaryWitnessMesh(
                  << boundary_witness::joinInts(conflicts[i].risky_steps) << "]";
   }
 
+  decision.adaptive = boundary_witness_adaptive_control_;
+  if (decision.adaptive) {
+    decision.min_conf_multiplier = boundary_witness_conflict_min_conf_multiplier_;
+    decision.sensor_gap_multiplier = boundary_witness_conflict_sensor_gap_multiplier_;
+    decision.frame_score_multiplier = 0.75;
+  }
+  decision.objective = policy.objective;
+  decision.total_shrink = policy.total_shrink;
+  const double assignment_count = std::max<size_t>(1U, policy.assignments.size());
+  const double avg_shrink = policy.feasible ? policy.total_shrink / assignment_count :
+    std::numeric_limits<double>::infinity();
+  decision.suppress_camera = decision.adaptive &&
+    (!policy.feasible ||
+    avg_shrink >= boundary_witness_hard_skip_shrink_m_ ||
+    resource_pressure >= boundary_witness_hard_skip_resource_);
+
+  std::ostringstream reason;
+  reason << "certs={" << cert_summary.str() << "}, resource=" << resource_pressure
+         << ", avg_shrink=" << avg_shrink;
+  decision.reason = reason.str();
+
+  if (decision.adaptive) {
+    boundary_witness_last_decision_ = decision;
+    boundary_witness_cooldown_remaining_ = boundary_witness_adaptive_cooldown_frames_;
+    ++boundary_witness_adaptive_frame_count_;
+  }
+
   if (policy.feasible) {
     RCLCPP_WARN_THROTTLE(
       get_logger(),
       *get_clock(),
-      std::max(1, static_cast<int>(boundary_witness_log_period_sec_ * 1000.0)),
+      std::max(
+        1,
+        static_cast<int>(boundary_witness_log_period_sec_ * 1000.0)),
       "Boundary Witness Mesh conflict: scans=%llu conflicts=%llu certs={%s}, exact_edges=%d, "
-      "objective=%.3f, shrink=%.3f, assignments={%s}",
+      "objective=%.3f, shrink=%.3f, resource=%.3f, adaptive=%s, suppress_camera=%s, assignments={%s}",
       static_cast<unsigned long long>(boundary_witness_scan_count_),
       static_cast<unsigned long long>(boundary_witness_conflict_count_),
       cert_summary.str().c_str(),
       policy.exact_messages,
       policy.objective,
       policy.total_shrink,
+      resource_pressure,
+      decision.adaptive ? "true" : "false",
+      decision.suppress_camera ? "true" : "false",
       summarizeBoundaryWitnessAssignments(policy).c_str());
   } else {
     RCLCPP_WARN_THROTTLE(
@@ -1605,6 +1768,7 @@ void CloudFusionNode::evaluateBoundaryWitnessMesh(
       static_cast<unsigned long long>(boundary_witness_conflict_count_),
       cert_summary.str().c_str());
   }
+  return decision;
 }
 
 void CloudFusionNode::publishModelCloud(const sensor_msgs::msg::PointCloud2 & cloud)
