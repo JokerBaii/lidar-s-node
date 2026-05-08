@@ -18,21 +18,12 @@ find_package(message_filters REQUIRED)
 find_package(pcl_ros REQUIRED)
 find_package(pcl_conversions REQUIRED)
 find_package(robot_interfaces REQUIRED)
-
-add_library(boundary_witness_mesh
-  src/boundary_witness_mesh.cpp
-)
+find_package(boundary_witness_mesh REQUIRED)
 
 add_executable(cloud_fusion_node
   src/cloud_fusion_node.cpp
   src/cloud_transformer.cpp
   src/sync_policy.cpp
-)
-
-set_target_properties(boundary_witness_mesh PROPERTIES
-  CXX_STANDARD 17
-  CXX_STANDARD_REQUIRED ON
-  CXX_EXTENSIONS OFF
 )
 
 set_target_properties(cloud_fusion_node PROPERTIES
@@ -41,18 +32,9 @@ set_target_properties(cloud_fusion_node PROPERTIES
   CXX_EXTENSIONS OFF
 )
 
-target_include_directories(boundary_witness_mesh PUBLIC
-  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-  $<INSTALL_INTERFACE:include>
-)
-
 target_include_directories(cloud_fusion_node PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>
-)
-
-target_link_libraries(cloud_fusion_node
-  boundary_witness_mesh
 )
 
 ament_target_dependencies(cloud_fusion_node
@@ -67,13 +49,7 @@ ament_target_dependencies(cloud_fusion_node
   pcl_ros
   pcl_conversions
   robot_interfaces
-)
-
-install(
-  TARGETS boundary_witness_mesh
-  ARCHIVE DESTINATION lib
-  LIBRARY DESTINATION lib
-  RUNTIME DESTINATION bin
+  boundary_witness_mesh
 )
 
 install(
@@ -88,7 +64,6 @@ install(
 )
 
 ament_export_include_directories(include)
-ament_export_libraries(boundary_witness_mesh)
 ament_export_dependencies(
   rclcpp
   sensor_msgs
@@ -96,6 +71,7 @@ ament_export_dependencies(
   tf2_ros
   tf2_sensor_msgs
   robot_interfaces
+  boundary_witness_mesh
 )
 
 if(BUILD_TESTING)

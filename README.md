@@ -53,6 +53,7 @@ multi_sensor_mapping_ws/
 │   ├── ubuntu/                  # Ubuntu 主控、建图和融合端源码
 │   │   ├── robot_interfaces/    # 自定义 msg/srv/action
 │   │   ├── cloud_processing_pkg/# FAST-LIO2 输出桥接
+│   │   ├── boundary_witness_mesh/ # 边界见证 sketch 与 separator 合成库
 │   │   ├── cloud_fusion_pkg/    # 多源点云同步、TF 对齐与融合
 │   │   ├── system_manager_pkg/  # 建图流程、状态和服务控制
 │   │   ├── mapping_bringup/     # 总启动入口和多机启动配置
@@ -98,6 +99,7 @@ multi_sensor_mapping_ws/
 | `robot_interfaces` | 定义系统内部通信接口，包括关键帧、模型点云、系统状态、建图服务和建模 action。 |
 | `depth_camera_pkg` | 负责订阅深度图和相机内参，将深度图转换为 `PointCloud2` 并发布相机点云。 |
 | `cloud_processing_pkg` | 接入 FAST-LIO2 输出点云，将 `/cloud_registered` 转发为项目内部统一话题 `/fusion/cloud`。 |
+| `boundary_witness_mesh` | 提供 Boundary Witness Mesh 的 SOUND sketch、exactification frontier 和 separator synthesis 算法库。 |
 | `cloud_fusion_pkg` | 负责 FAST-LIO 点云和可选相机点云的时间容差匹配、TF 对齐、XYZ 融合输出，并默认发布 `/model/cloud`。 |
 | `model_bridge_pkg` | 负责将 `ModelCloud` 序列化，并通过 TCP/WebSocket 或日志模式发送到建模端。 |
 | `system_manager_pkg` | 负责开始建图、停止建图、保存地图、重置系统、状态发布和建模 action 控制。 |
@@ -106,9 +108,9 @@ multi_sensor_mapping_ws/
 | `src/ubuntu/third_party/FAST_LIO_ROS2` | 第三方 FAST-LIO2 ROS 2 建图包，ROS 包名为 `fast_lio`。 |
 | `src/ubuntu/third_party/livox_ros_driver2` | 第三方 Livox ROS Driver 2，ROS 包名为 `livox_ros_driver2`。 |
 
-`cloud_fusion_pkg` 已集成 Boundary Witness Mesh 边界见证方法：融合节点可将
-LiDAR/Camera 当前边界压缩为 SOUND sketch，sketch 命中风险时触发 exactification
-和 separator synthesis，并自适应收紧相机融合置信度或跳过风险帧相机证据。
+`cloud_fusion_pkg` 依赖 `boundary_witness_mesh`，融合节点可将 LiDAR/Camera 当前边界
+压缩为 SOUND sketch；sketch 命中风险时触发 exactification 和 separator synthesis，
+并自适应收紧相机融合置信度或跳过风险帧相机证据。
 
 ## 自定义接口
 

@@ -1,0 +1,55 @@
+#pragma once
+
+#include <string>
+#include <vector>
+
+#include "boundary_witness_mesh/types.hpp"
+
+namespace boundary_witness_mesh
+{
+
+/**
+ * @brief 根据分列数组创建候选计划。
+ *
+ * @param plan_id 计划编号。
+ * @param label 计划名称。
+ * @param centers 每步中心位置。
+ * @param widths 每步半宽。
+ * @param resources 每步资源占用。
+ * @param safeties 每步安全裕度。
+ * @param cost 局部计划代价。
+ * @return 长度取所有输入序列最短值的候选计划。
+ */
+CandidatePlan makePlan(
+  int plan_id,
+  const std::string & label,
+  const std::vector<double> & centers,
+  const std::vector<double> & widths,
+  const std::vector<double> & resources,
+  const std::vector<double> & safeties,
+  double cost);
+
+/**
+ * @brief 创建单步候选计划。
+ *
+ * @param plan_id 计划编号。
+ * @param label 计划名称。
+ * @param step 单步状态。
+ * @param cost 局部计划代价。
+ * @return 只包含一个预测步的候选计划。
+ */
+CandidatePlan makeSingleStepPlan(
+  int plan_id,
+  const std::string & label,
+  const StepState & step,
+  double cost);
+
+/**
+ * @brief 将整数列表格式化为逗号分隔字符串。
+ *
+ * @param values 待格式化整数。
+ * @return 逗号分隔字符串。
+ */
+std::string joinInts(const std::vector<int> & values);
+
+}  // namespace boundary_witness_mesh

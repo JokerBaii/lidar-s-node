@@ -4,7 +4,6 @@
 #include <mutex>
 #include <string>
 
-#include "cloud_fusion_pkg/boundary_witness_mesh.hpp"
 #include "cloud_fusion_pkg/cloud_transformer.hpp"
 #include "cloud_fusion_pkg/sync_policy.hpp"
 #include "cloud_fusion_pkg/types.hpp"
