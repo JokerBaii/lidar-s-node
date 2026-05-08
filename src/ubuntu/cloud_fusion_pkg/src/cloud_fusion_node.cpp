@@ -251,20 +251,6 @@ const sensor_msgs::msg::PointField * findField(
 }
 
 /**
- * @brief 判断 PointCloud2 是否声明了可读取的 RGB 颜色字段。
- */
-bool hasColorFields(const sensor_msgs::msg::PointCloud2 & input)
-{
-  if (findField(input, "rgb") != nullptr || findField(input, "rgba") != nullptr) {
-    return true;
-  }
-
-  return findField(input, "r") != nullptr &&
-         findField(input, "g") != nullptr &&
-         findField(input, "b") != nullptr;
-}
-
-/**
  * @brief 按 PointCloud2 端序读取 16 位无符号整数。
  */
 u16 readU16(const u8 * data, bool big_endian)
@@ -649,6 +635,33 @@ void ensureVisibleRgb(pcl::PointCloud<pcl::PointXYZRGB> & cloud)
     }
     point.a = 255U;
   }
+}
+
+/**
+ * @brief 判断内部点云是否存在真实读取或融合得到的颜色证据。
+ */
+bool hasRealColorSamples(const pcl::PointCloud<pcl::PointXYZRGB> & cloud)
+{
+  return std::any_of(cloud.points.begin(), cloud.points.end(), [](const auto & point) {
+    return point.a != 0U;
+  });
+}
+
+/**
+ * @brief 仅在存在真实颜色证据时输出 RGB 字段，否则退回 XYZ 点云。
+ */
+void toROSMsgWithRealColorOnly(
+  pcl::PointCloud<pcl::PointXYZRGB> & input,
+  sensor_msgs::msg::PointCloud2 & output)
+{
+  if (hasRealColorSamples(input)) {
+    ensureVisibleRgb(input);
+    pcl::toROSMsg(input, output);
+    return;
+  }
+
+  const auto xyz_only = xyzOnlyCloud(input);
+  pcl::toROSMsg(*xyz_only, output);
 }
 
 /**
@@ -1098,8 +1111,7 @@ bool CloudFusionNode::mergeClouds(
     sor_mean_k_,
     sor_stddev_);
 
-  ensureVisibleRgb(*fused_ptr);
-  pcl::toROSMsg(*fused_ptr, fused_cloud);
+  toROSMsgWithRealColorOnly(*fused_ptr, fused_cloud);
   fused_cloud.header = lidar_cloud.header;
   return true;
 }
@@ -1157,13 +1169,7 @@ bool CloudFusionNode::rangeFilter(
     origin_x,
     origin_y,
     origin_z);
-  if (hasColorFields(input_cloud)) {
-    pcl::toROSMsg(*filtered, output_cloud);
-  } else {
-    // 输入没有颜色字段时，过滤结果仍保持 XYZ，避免灰色占位被下游当成真实颜色。
-    const auto xyz_only = xyzOnlyCloud(*filtered);
-    pcl::toROSMsg(*xyz_only, output_cloud);
-  }
+  toROSMsgWithRealColorOnly(*filtered, output_cloud);
   output_cloud.header = input_cloud.header;
   return true;
 }
@@ -1198,8 +1204,7 @@ bool CloudFusionNode::postprocessSingle(
     sor_mean_k_,
     sor_stddev_);
 
-  ensureVisibleRgb(*working);
-  pcl::toROSMsg(*working, output_cloud);
+  toROSMsgWithRealColorOnly(*working, output_cloud);
   output_cloud.header = input_cloud.header;
   return true;
 }
