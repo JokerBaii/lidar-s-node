@@ -1,10 +1,9 @@
-#include "boundary_witness_mesh/boundary_witness_mesh.hpp"
-
-#include <gtest/gtest.h>
-
 #include <map>
 #include <stdexcept>
 #include <vector>
+
+#include "boundary_witness_mesh/boundary_witness_mesh.hpp"
+#include "gtest/gtest.h"
 
 namespace bw = boundary_witness_mesh;
 
@@ -18,6 +17,48 @@ TEST(EdgeNodeTest, RejectsCandidateLengthMismatch)
     0.0);
 
   EXPECT_THROW(edge.addCandidate(short_plan), std::invalid_argument);
+}
+
+TEST(EdgeNodeTest, RejectsInvalidHorizonAndMissingPlan)
+{
+  EXPECT_THROW(bw::EdgeNode(0, "bad-edge", -1), std::invalid_argument);
+
+  bw::EdgeNode edge(0, "edge", 1);
+  edge.addCandidate(
+    bw::makeSingleStepPlan(3, "only", bw::StepState{0.0, 0.2, 0.1, 0.5}, 0.0));
+
+  EXPECT_THROW(edge.buildSoundSketch(99, 0.01, 0.01), std::runtime_error);
+  EXPECT_THROW(edge.buildExactWitness(99), std::runtime_error);
+  EXPECT_THROW(edge.boundaryWidthForPlan(99), std::runtime_error);
+}
+
+TEST(CloudCoordinatorTest, DetectsResourceConflictAndExactificationFrontier)
+{
+  bw::WitnessSketch sketch_a;
+  sketch_a.edge_id = 10;
+  sketch_a.horizon = 1;
+  sketch_a.boundary_lo_hi = {{-5.0, -4.0}};
+  sketch_a.resource_lo_hi = {{0.0, 0.7}};
+  sketch_a.safety_lb = {0.8};
+
+  bw::WitnessSketch sketch_b;
+  sketch_b.edge_id = 20;
+  sketch_b.horizon = 1;
+  sketch_b.boundary_lo_hi = {{4.0, 5.0}};
+  sketch_b.resource_lo_hi = {{0.0, 0.6}};
+  sketch_b.safety_lb = {0.8};
+
+  const bw::CloudCoordinator coordinator(1.0, 0.1);
+  const auto conflicts = coordinator.detectConflicts({sketch_a, sketch_b});
+
+  ASSERT_EQ(conflicts.size(), 1U);
+  EXPECT_EQ(conflicts[0].edge_a, 10);
+  EXPECT_EQ(conflicts[0].edge_b, 20);
+  EXPECT_EQ(conflicts[0].risky_steps, std::vector<int>{0});
+
+  const auto frontier = coordinator.exactificationFrontier(conflicts);
+  EXPECT_EQ(frontier.count(10), 1U);
+  EXPECT_EQ(frontier.count(20), 1U);
 }
 
 TEST(CloudCoordinatorTest, SynthesizesFromReturnedExactWitnesses)

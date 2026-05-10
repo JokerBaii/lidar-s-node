@@ -1,6 +1,7 @@
 #include "model_bridge_pkg/model_bridge_node.hpp"
 
 #include <algorithm>
+#include <cinttypes>
 #include <cctype>
 #include <cstddef>
 #include <functional>
@@ -255,12 +256,14 @@ bool ModelBridgeNode::sendPacketNow(const std::vector<u8> & packet)
       std::max(
         1,
         static_cast<int>(stats_log_period_sec_ * 1000.0)),
-      "模型桥发送统计: sent=%llu failed=%llu rate_limited=%llu queued=%llu queue_dropped=%llu last_packet=%zu bytes protocol='%s'",
-      static_cast<unsigned long long>(sent_packets_.load()),
-      static_cast<unsigned long long>(failed_packets_.load()),
-      static_cast<unsigned long long>(rate_limited_packets_.load()),
-      static_cast<unsigned long long>(queued_packets_.load()),
-      static_cast<unsigned long long>(queue_dropped_packets_.load()),
+      "模型桥发送统计: sent=%" PRIu64 " failed=%" PRIu64
+      " rate_limited=%" PRIu64 " queued=%" PRIu64 " queue_dropped=%" PRIu64
+      " last_packet=%zu bytes protocol='%s'",
+      static_cast<std::uint64_t>(sent_packets_.load()),
+      static_cast<std::uint64_t>(failed_packets_.load()),
+      static_cast<std::uint64_t>(rate_limited_packets_.load()),
+      static_cast<std::uint64_t>(queued_packets_.load()),
+      static_cast<std::uint64_t>(queue_dropped_packets_.load()),
       packet.size(),
       protocol_.c_str());
   }

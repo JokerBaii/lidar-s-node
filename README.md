@@ -2,7 +2,7 @@
 
 三机分布式多传感器建模系统。项目基于 ROS 2 工作空间组织，用于接入深度摄像头和激光雷达。雷达侧建图和点云预处理交给 FAST-LIO2，本工程负责接入 FAST-LIO2 输出、统一话题、融合扩展、系统控制，并通过通信桥发送到建模/可视化端。
 
-当前仓库已经完成多包结构、接口包、核心节点、参数文件和 launch 入口的搭建。深度图转点云、FAST-LIO2 点云桥接、基础点云融合、模型端 TCP/WebSocket 发送桥，以及系统状态/服务/action 管理都已提供可编译的基础实现，可作为上机联调和后续算法增强的工程底座。
+当前仓库已经完成多包结构、接口包、核心节点、参数文件和 launch 入口的搭建。深度图转点云、FAST-LIO2 点云桥接、体素与元感知点云融合、模型端 TCP/WebSocket 发送桥，以及系统状态/服务/action 管理都已提供可编译、可联调的工程实现，可作为上机部署和后续算法增强的工程底座。
 
 ## 系统架构
 
@@ -45,7 +45,9 @@ multi_sensor_mapping_ws/
 ├── scripts/
 │   ├── compile/                # 本机/容器内编译脚本
 │   ├── container/              # Podman/Docker 镜像和运行脚本
-│   └── ops/                    # 网络、时间同步、运行辅助脚本
+│   ├── ops/                    # 网络、时间同步、运行辅助脚本
+│   └── quality/                # 自研包构建、测试和 lint 门禁脚本
+├── docs/                       # 部署、联调和开发维护文档
 ├── src/
 │   ├── fedora/                  # Fedora 深度摄像头端源码
 │   │   ├── depth_camera_pkg/    # 深度摄像头采集与深度图转点云
@@ -65,7 +67,8 @@ multi_sensor_mapping_ws/
 └── log/                         # colcon 日志
 ```
 
-建议提交代码时只保留 `src/`、`scripts/`、`README.md` 等源文件，`build/`、`install/`、`log/` 通常应加入 `.gitignore`。
+建议提交代码时只保留 `src/`、`scripts/`、`docs/`、`README.md` 等源文件。
+`build/`、`install/`、`log/`、`bags/` 和运行数据已由 `.gitignore` 排除。
 
 ## 容器部署
 
@@ -100,7 +103,7 @@ multi_sensor_mapping_ws/
 | `depth_camera_pkg` | 负责订阅深度图和相机内参，将深度图转换为 `PointCloud2` 并发布相机点云。 |
 | `cloud_processing_pkg` | 接入 FAST-LIO2 输出点云，将 `/cloud_registered` 转发为项目内部统一话题 `/fusion/cloud`。 |
 | `boundary_witness_mesh` | 提供 Boundary Witness Mesh 的 SOUND sketch、exactification frontier 和 separator synthesis 算法库。 |
-| `cloud_fusion_pkg` | 负责 FAST-LIO 点云和可选相机点云的时间容差匹配、TF 对齐、XYZ 融合输出，并默认发布 `/model/cloud`。 |
+| `cloud_fusion_pkg` | 负责 FAST-LIO 点云和可选相机点云的时间容差匹配、TF 对齐、体素融合、元感知上色、边界见证自适应控制，并默认发布 `/model/cloud`。 |
 | `model_bridge_pkg` | 负责将 `ModelCloud` 序列化，并通过 TCP/WebSocket 或日志模式发送到建模端。 |
 | `system_manager_pkg` | 负责开始建图、停止建图、保存地图、重置系统、状态发布和建模 action 控制。 |
 | `sensor_bringup` | Fedora 传感器端启动包。 |
@@ -219,6 +222,27 @@ ros2 interface show robot_interfaces/srv/StartMapping
 ros2 interface show robot_interfaces/action/BuildModel
 ```
 
+## 测试与质量门禁
+
+自研包的推荐检查入口：
+
+```bash
+./scripts/quality/check-self.sh
+```
+
+该脚本会先全量编译 `src/fedora`、`src/ubuntu`、`src/windows`，确认 FAST-LIO2
+和 Livox Driver 2 仍可构建；随后只对自研包运行 `colcon test`、gtest 和
+`ament_lint_auto`。第三方包保留 build-only 策略，不纳入默认 test/lint 门禁，
+避免上游代码风格和 package 元数据噪声阻塞本项目维护。
+
+当前自研包覆盖的单元测试包括：
+
+- `boundary_witness_mesh`：候选计划校验、冲突检测、exactification frontier 和 separator 合成。
+- `cloud_fusion_pkg`：`SyncPolicy` 时间容差、负值钳制和运行时更新。
+- `model_bridge_pkg`：`CloudSerializer` 包头、字段、CRC、payload 和 `PointCloud2` 包装。
+
+开发维护约定见 `docs/开发维护指南.md`。
+
 ## FAST-LIO2 接入
 
 本项目不再自己实现雷达点云滤波、降采样和雷达里程计，FAST-LIO2 已作为第三方源码放入 `src/ubuntu/third_party/FAST_LIO_ROS2`，Livox ROS Driver 2 放入 `src/ubuntu/third_party/livox_ros_driver2`。
@@ -300,19 +324,20 @@ ros2 launch mapping_bringup windows_receiver.launch.py
 ros2 launch mapping_bringup all_in_one.launch.py
 ```
 
-在总 launch 文件补齐前，可以通过 `cloud_processing_pkg` 的 launch 同时拉起 Livox Driver、FAST-LIO2 和桥接节点。`cloud_processing_pkg` 当前已经注册 `fast_lio_bridge_node`。
+如需单独验证雷达链路，可以通过 `cloud_processing_pkg` 的 launch 拉起
+Livox Driver、FAST-LIO2 和桥接节点；总启动入口由 `mapping_bringup` 统一编排。
 
 ## 配置文件规划
 
-配置文件均已预留在各包的 `config/` 目录中：
+配置文件集中放在各包的 `config/` 目录中：
 
-| 文件 | 计划内容 |
+| 文件 | 内容 |
 | --- | --- |
-| `src/fedora/depth_camera_pkg/config/camera_params.yaml` | 深度摄像头分辨率、帧率、内参、深度尺度、话题名。 |
+| `src/fedora/depth_camera_pkg/config/camera_params.yaml` | 深度摄像头分辨率、帧率、内参、深度尺度、话题名、彩色投影和 TF 查询超时。 |
 | `src/fedora/depth_camera_pkg/config/camera_tf.yaml` | `camera_link` 到其他坐标系的静态变换。 |
-| `src/ubuntu/cloud_processing_pkg/config/fastlio_bridge_params.yaml` | FAST-LIO2 输出话题和项目内部输出话题映射。 |
+| `src/ubuntu/cloud_processing_pkg/config/fastlio_bridge_params.yaml` | FAST-LIO2 输出话题、项目内部输出话题映射、点云预处理和 TF 查询超时。 |
 | `src/ubuntu/cloud_fusion_pkg/config/extrinsic_params.yaml` | 相机、雷达与融合目标坐标系之间的外参。 |
-| `src/ubuntu/cloud_fusion_pkg/config/fusion_params.yaml` | 同步策略、时间容差、融合输出 frame、输出话题。 |
+| `src/ubuntu/cloud_fusion_pkg/config/fusion_params.yaml` | 同步策略、时间容差、TF 查询超时、融合输出 frame、输出话题。 |
 | `src/windows/model_bridge_pkg/config/bridge_params.yaml` | TCP/WebSocket 地址、端口、发送频率、序列化格式。 |
 | `src/ubuntu/system_manager_pkg/config/system_params.yaml` | 建图状态机、保存路径、超时和流程控制参数。 |
 | `src/ubuntu/mapping_bringup/config/topics.yaml` | 全局话题命名约定。 |
@@ -323,7 +348,7 @@ ros2 launch mapping_bringup all_in_one.launch.py
 
 ## 推荐话题与坐标系
 
-建议后续实现时统一使用以下命名，便于跨包协作：
+建议继续保持以下命名，便于跨包协作：
 
 | 类型 | 建议名称 |
 | --- | --- |
@@ -433,10 +458,11 @@ ros2 topic echo /system/state
 - 已完成 `robot_interfaces` 的 msg/srv/action 定义。
 - 已完成 `depth_camera_pkg/depth_camera_node`，用于深度图转点云。
 - 已完成 `cloud_processing_pkg/fast_lio_bridge_node`，用于接入 FAST-LIO2 的 `/cloud_registered`。
-- 已完成 `cloud_fusion_pkg/cloud_fusion_node`，用于基础点云对齐和融合。
+- 已完成 `cloud_fusion_pkg/cloud_fusion_node`，用于 TF 对齐、体素融合、元感知上色和边界见证自适应控制。
 - 已完成 `model_bridge_pkg/model_bridge_node`，用于 TCP/WebSocket/log 模式发送建模点云。
 - 已完成 `system_manager_pkg/system_manager_node`，用于状态发布、建图服务和建模 action。
 - 已补齐 `mapping_bringup` 和 `sensor_bringup` 的常用启动入口。  
+- 已建立自研包质量门禁：全量 build、自研包 test/lint、serializer/sync/boundary 单元测试。
 ## 注意事项
 所有的tf_yaml文件在融合必须要得到精确值再进行试验  
 

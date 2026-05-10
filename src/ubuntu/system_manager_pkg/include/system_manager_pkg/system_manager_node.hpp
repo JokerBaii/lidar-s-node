@@ -142,7 +142,8 @@ private:
   std::string currentWallTimeString() const;
 
 
-  rclcpp::Publisher<robot_interfaces::msg::SystemState>::SharedPtr state_pub_;  ///< 系统状态发布器。
+  /// 系统状态发布器。
+  rclcpp::Publisher<robot_interfaces::msg::SystemState>::SharedPtr state_pub_;
   rclcpp::TimerBase::SharedPtr state_timer_;  ///< 周期发布系统状态的定时器。
   rclcpp::Service<StartMapping>::SharedPtr start_mapping_srv_;  ///< 开始建图服务。
   rclcpp::Service<StopMapping>::SharedPtr stop_mapping_srv_;  ///< 停止建图服务。

@@ -63,14 +63,24 @@ ament_export_dependencies(
 )
 
 if(BUILD_TESTING)
+  find_package(ament_cmake_gtest REQUIRED)
   find_package(ament_lint_auto REQUIRED)
-  # the following line skips the linter which checks for copyrights
-  # comment the line when a copyright and license is added to all source files
+  # Package-level LICENSE files are kept; source files intentionally omit per-file MIT headers.
   set(ament_cmake_copyright_FOUND TRUE)
-  # the following line skips cpplint (only works in a git repo)
-  # comment the line when this package is in a git repo and when
-  # a copyright and license is added to all source files
   set(ament_cmake_cpplint_FOUND TRUE)
+
+  ament_add_gtest(test_cloud_serializer
+    test/test_cloud_serializer.cpp
+    src/cloud_serializer.cpp
+  )
+  target_include_directories(test_cloud_serializer PRIVATE
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  )
+  ament_target_dependencies(test_cloud_serializer
+    sensor_msgs
+    robot_interfaces
+  )
+
   ament_lint_auto_find_test_dependencies()
 endif()
 

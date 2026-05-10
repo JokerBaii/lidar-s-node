@@ -1,5 +1,6 @@
 #pragma once
 
+#include <memory>
 #include <mutex>
 #include <string>
 
@@ -110,10 +111,13 @@ private:
     u8 & b) const;
 
   rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr depth_sub_;  ///< 深度图订阅器。
-  rclcpp::Subscription<sensor_msgs::msg::CameraInfo>::SharedPtr camera_info_sub_;  ///< 相机内参订阅器。
+  /// 相机内参订阅器。
+  rclcpp::Subscription<sensor_msgs::msg::CameraInfo>::SharedPtr camera_info_sub_;
   rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr color_sub_;  ///< 彩色图订阅器。
-  rclcpp::Subscription<sensor_msgs::msg::CameraInfo>::SharedPtr color_info_sub_;  ///< 彩色相机内参订阅器。
-  rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr cloud_pub_;  ///< 点云发布器。
+  /// 彩色相机内参订阅器。
+  rclcpp::Subscription<sensor_msgs::msg::CameraInfo>::SharedPtr color_info_sub_;
+  /// 点云发布器。
+  rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr cloud_pub_;
   std::unique_ptr<tf2_ros::Buffer> tf_buffer_;  ///< 深度坐标系到彩色坐标系的 TF 查询缓存。
   std::unique_ptr<tf2_ros::TransformListener> tf_listener_;  ///< TF 监听器。
 
@@ -143,6 +147,7 @@ private:
   std::size_t max_cloud_points_;  ///< 单帧点云允许的最大点数，0 表示不限制。
   double max_camera_info_age_sec_;  ///< CameraInfo 与深度图允许的最大时间差，单位秒。
   double max_color_image_age_sec_;  ///< 彩色图与深度图允许的最大时间差，单位秒。
+  double tf_lookup_timeout_sec_;  ///< 未对齐彩色图投影时查询 TF 的等待时间，单位秒。
   double stats_log_period_sec_;  ///< 统计日志输出周期，单位秒。
   bool publish_cloud_;  ///< 是否发布转换后的点云。
   bool use_color_;  ///< 是否尝试把彩色图映射到点云 RGB 字段。

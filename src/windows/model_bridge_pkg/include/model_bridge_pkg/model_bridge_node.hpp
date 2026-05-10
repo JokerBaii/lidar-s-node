@@ -65,8 +65,10 @@ private:
    */
   bool sendPacketNow(const std::vector<u8> & packet);
 
-  rclcpp::Subscription<robot_interfaces::msg::ModelCloud>::SharedPtr model_cloud_sub_;  ///< ModelCloud 订阅器。
-  rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr raw_cloud_sub_;  ///< 备用 PointCloud2 订阅器。
+  /// ModelCloud 订阅器。
+  rclcpp::Subscription<robot_interfaces::msg::ModelCloud>::SharedPtr model_cloud_sub_;
+  /// 备用 PointCloud2 订阅器。
+  rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr raw_cloud_sub_;
 
   TcpSender tcp_sender_;  ///< TCP 协议发送器。
   WebSocketSender websocket_sender_;  ///< WebSocket 协议发送器。

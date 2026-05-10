@@ -102,10 +102,14 @@ private:
     const sensor_msgs::msg::PointCloud2 * camera_cloud,
     double camera_time_offset_sec);
 
-  rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr lidar_cloud_sub_;  ///< 激光点云订阅器。
-  rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr camera_cloud_sub_;  ///< 相机点云订阅器。
-  rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr fused_cloud_pub_;  ///< 融合点云发布器。
-  rclcpp::Publisher<robot_interfaces::msg::ModelCloud>::SharedPtr model_cloud_pub_;  ///< 建模点云消息发布器。
+  /// 激光点云订阅器。
+  rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr lidar_cloud_sub_;
+  /// 相机点云订阅器。
+  rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr camera_cloud_sub_;
+  /// 融合点云发布器。
+  rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr fused_cloud_pub_;
+  /// 建模点云消息发布器。
+  rclcpp::Publisher<robot_interfaces::msg::ModelCloud>::SharedPtr model_cloud_pub_;
 
   std::unique_ptr<CloudTransformer> transformer_;  ///< 点云 TF 变换工具。
   SyncPolicy sync_policy_;  ///< 激光与相机点云时间同步策略。

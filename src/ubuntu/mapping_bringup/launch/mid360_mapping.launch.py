@@ -19,7 +19,10 @@ def generate_launch_description():
             DeclareLaunchArgument(
                 "livox_config_path",
                 default_value="",
-                description="Directory containing MID360_config.json. Empty uses livox_ros_driver2/share/config.",
+                description=(
+                    "Directory containing MID360_config.json. "
+                    "Empty uses livox_ros_driver2/share/config."
+                ),
             ),
             DeclareLaunchArgument(
                 "livox_config_file",

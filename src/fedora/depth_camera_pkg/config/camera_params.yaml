@@ -22,6 +22,7 @@ depth_camera:
     max_points_per_cloud: 250000
     max_camera_info_age_sec: 5.0
     max_color_image_age_sec: 0.2
+    tf_lookup_timeout_sec: 0.05
     statistics_log_period_sec: 5.0
 
     publish_cloud: true

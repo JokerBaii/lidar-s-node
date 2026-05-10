@@ -67,7 +67,8 @@ private:
     double & origin_x, double & origin_y,
     double & origin_z);
 
-  rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr cloud_sub_;  ///< FAST-LIO2 点云订阅器。
+  /// FAST-LIO2 点云订阅器。
+  rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr cloud_sub_;
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr cloud_pub_;  ///< 工程内部点云发布器。
   rclcpp::Publisher<robot_interfaces::msg::ModelCloud>::SharedPtr
     model_cloud_pub_;  ///< 建模点云消息发布器。
@@ -84,6 +85,7 @@ private:
   bool horizontal_fov_filter_enabled_;  ///< 是否启用水平视场角过滤。
   double horizontal_fov_center_deg_;  ///< 水平视场中心角，单位度。
   double horizontal_fov_deg_;  ///< 水平视场角宽度，单位度。
+  double tf_lookup_timeout_sec_;  ///< TF 查询等待时间，单位秒。
   double voxel_leaf_size_m_;  ///< 体素降采样叶子尺寸，单位米。
   bool outlier_filter_enabled_;  ///< 是否启用统计离群点滤波。
   int outlier_mean_k_;  ///< SOR 邻域平均点数参数。
@@ -95,6 +97,6 @@ private:
   u32 cloud_id_;  ///< ModelCloud 自增编号。
 };
 
-} // namespace cloud_processing_pkg
+}  // namespace cloud_processing_pkg
 
-#endif // CLOUD_PROCESSING_PKG__FAST_LIO_BRIDGE_NODE_HPP_
+#endif  // CLOUD_PROCESSING_PKG__FAST_LIO_BRIDGE_NODE_HPP_

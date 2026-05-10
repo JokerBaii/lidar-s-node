@@ -1,6 +1,7 @@
 #include "cloud_processing_pkg/fast_lio_bridge_node.hpp"
 
 #include <algorithm>
+#include <cinttypes>
 #include <chrono>
 #include <cmath>
 #include <exception>
@@ -120,7 +121,7 @@ typename pcl::PointCloud<PointT>::Ptr filterHorizontalFov(
   return output_cloud;
 }
 
-} // namespace
+}  // namespace
 
 FastLioBridgeNode::FastLioBridgeNode(const rclcpp::NodeOptions & options)
 : Node("fast_lio_bridge_node", options), received_cloud_count_(0),
@@ -145,6 +146,7 @@ FastLioBridgeNode::FastLioBridgeNode(const rclcpp::NodeOptions & options)
     declare_parameter<bool>("enable_horizontal_fov_filter", false);
   horizontal_fov_center_deg_ = declare_parameter<double>("horizontal_fov_center_deg", 0.0);
   horizontal_fov_deg_ = declare_parameter<double>("horizontal_fov_deg", 360.0);
+  tf_lookup_timeout_sec_ = declare_parameter<double>("tf_lookup_timeout_sec", 0.05);
   voxel_leaf_size_m_ = declare_parameter<double>("voxel_leaf_size_m", 0.08);
   outlier_filter_enabled_ =
     declare_parameter<bool>("enable_statistical_outlier_removal", true);
@@ -164,6 +166,7 @@ FastLioBridgeNode::FastLioBridgeNode(const rclcpp::NodeOptions & options)
     horizontal_fov_filter_enabled_ = false;
   }
   horizontal_fov_deg_ = std::clamp(horizontal_fov_deg_, 0.0, 360.0);
+  tf_lookup_timeout_sec_ = std::max(0.0, tf_lookup_timeout_sec_);
   voxel_leaf_size_m_ = std::max(0.0, voxel_leaf_size_m_);
   outlier_mean_k_ = std::max(3, outlier_mean_k_);
   outlier_stddev_mul_thresh_ = std::max(0.1, outlier_stddev_mul_thresh_);
@@ -202,12 +205,14 @@ FastLioBridgeNode::FastLioBridgeNode(const rclcpp::NodeOptions & options)
   }
   RCLCPP_INFO(
     get_logger(),
-    "filtering=%s, range=[%.3f, %.3f]@'%s', horizontal_fov=%s(center=%.1f,width=%.1f), voxel=%.3f, sor=%s(k=%d,std=%.2f)",
+    "filtering=%s, range=[%.3f, %.3f]@'%s', horizontal_fov=%s(center=%.1f,"
+    "width=%.1f), tf_timeout=%.3f, voxel=%.3f, sor=%s(k=%d,std=%.2f)",
     enable_filtering_ ? "true" : "false", min_range_m_, max_range_m_,
     range_origin_frame_id_.empty() ? "<cloud_origin>" : range_origin_frame_id_.c_str(),
     horizontal_fov_filter_enabled_ ? "true" : "false",
     horizontal_fov_center_deg_,
     horizontal_fov_deg_,
+    tf_lookup_timeout_sec_,
     voxel_leaf_size_m_,
     outlier_filter_enabled_ ? "true" : "false", outlier_mean_k_,
     outlier_stddev_mul_thresh_);
@@ -225,7 +230,7 @@ const sensor_msgs::msg::PointCloud2 * FastLioBridgeNode::outputCloud(
   try {
     return &tf_buffer_->transform(
       input, transformed_cloud, output_frame_id_,
-      tf2::durationFromSec(0.0));
+      tf2::durationFromSec(tf_lookup_timeout_sec_));
   } catch (const tf2::TransformException & ex) {
     RCLCPP_WARN_THROTTLE(
       get_logger(), *get_clock(), 2000,
@@ -262,7 +267,7 @@ bool FastLioBridgeNode::resolveRangeOrigin(
     // 过滤半径要围绕雷达安装原点计算，而不是围绕地图/里程计坐标原点计算。
     const auto transform = tf_buffer_->lookupTransform(
       input.header.frame_id, range_origin_frame_id_, rclcpp::Time(input.header.stamp),
-      tf2::durationFromSec(0.05));
+      tf2::durationFromSec(tf_lookup_timeout_sec_));
     origin_x = transform.transform.translation.x;
     origin_y = transform.transform.translation.y;
     origin_z = transform.transform.translation.z;
@@ -378,12 +383,13 @@ void FastLioBridgeNode::cloudCallback(
     RCLCPP_INFO_THROTTLE(
       get_logger(), *get_clock(),
       std::max(1, static_cast<int>(stats_log_period_sec_ * 1000.0)),
-      "FAST-LIO 桥接统计: in=%u out=%u process_ms=%.2f received=%llu published=%llu dropped=%llu",
+      "FAST-LIO 桥接统计: in=%u out=%u process_ms=%.2f received=%" PRIu64
+      " published=%" PRIu64 " dropped=%" PRIu64,
       msg->width * msg->height, cloud->width * cloud->height,
       process_ms,
-      static_cast<unsigned long long>(received_cloud_count_),
-      static_cast<unsigned long long>(published_cloud_count_),
-      static_cast<unsigned long long>(dropped_cloud_count_));
+      static_cast<std::uint64_t>(received_cloud_count_),
+      static_cast<std::uint64_t>(published_cloud_count_),
+      static_cast<std::uint64_t>(dropped_cloud_count_));
   }
 
   cloud_pub_->publish(*cloud);
@@ -406,7 +412,7 @@ void FastLioBridgeNode::cloudCallback(
   model_cloud_pub_->publish(std::move(model_cloud));
 }
 
-} // namespace cloud_processing_pkg
+}  // namespace cloud_processing_pkg
 
 int main(int argc, char ** argv)
 {

@@ -165,6 +165,7 @@ DepthToCloudNode::DepthToCloudNode(const rclcpp::NodeOptions & options)
   max_cloud_points_ = static_cast<std::size_t>(std::max<i64>(0, max_points_cfg));
   max_camera_info_age_sec_ = declare_parameter<double>("max_camera_info_age_sec", 5.0);
   max_color_image_age_sec_ = declare_parameter<double>("max_color_image_age_sec", 0.2);
+  tf_lookup_timeout_sec_ = declare_parameter<double>("tf_lookup_timeout_sec", 0.05);
   stats_log_period_sec_ = declare_parameter<double>("statistics_log_period_sec", 5.0);
 
   publish_cloud_ = declare_parameter<bool>("publish_cloud", true);
@@ -186,6 +187,7 @@ DepthToCloudNode::DepthToCloudNode(const rclcpp::NodeOptions & options)
   pixel_step_ = std::max(1, pixel_step_);
   max_camera_info_age_sec_ = std::max(0.0, max_camera_info_age_sec_);
   max_color_image_age_sec_ = std::max(0.0, max_color_image_age_sec_);
+  tf_lookup_timeout_sec_ = std::max(0.0, tf_lookup_timeout_sec_);
   stats_log_period_sec_ = std::max(0.0, stats_log_period_sec_);
 
   auto qos = rclcpp::SensorDataQoS();
@@ -238,9 +240,11 @@ DepthToCloudNode::DepthToCloudNode(const rclcpp::NodeOptions & options)
   if (use_color_ && !color_registered_to_depth_) {
     RCLCPP_INFO(
       get_logger(),
-      "Color mapping will use TF projection from depth frame '%s' to color frame '%s'.",
+      "Color mapping will use TF projection from depth frame '%s' to color frame '%s' "
+      "(timeout %.3f s).",
       depth_frame_id_.c_str(),
-      color_frame_id_.c_str());
+      color_frame_id_.c_str(),
+      tf_lookup_timeout_sec_);
   }
 }
 
@@ -646,14 +650,15 @@ void DepthToCloudNode::depthImageCallback(
         color_frame,
         depth_frame,
         rclcpp::Time(msg->header.stamp),
-        tf2::durationFromSec(0.05));
+        tf2::durationFromSec(tf_lookup_timeout_sec_));
       depth_to_color_transform_ptr = &depth_to_color_transform;
     } catch (const tf2::TransformException & ex) {
       RCLCPP_WARN_THROTTLE(
         get_logger(),
         *get_clock(),
         2000,
-        "Cannot project depth points into color image: missing TF '%s' -> '%s': %s. Publishing XYZ only.",
+        "Cannot project depth points into color image: missing TF '%s' -> '%s': %s. "
+        "Publishing XYZ only.",
         depth_frame.c_str(),
         color_frame.c_str(),
         ex.what());
@@ -741,7 +746,8 @@ void DepthToCloudNode::depthImageCallback(
       get_logger(),
       *get_clock(),
       5000,
-      "output_frame_id='%s' differs from input frame '%s'; keeping input frame because this node does not transform coordinates.",
+      "output_frame_id='%s' differs from input frame '%s'; keeping input frame because "
+      "this node does not transform coordinates.",
       output_frame_id_.c_str(),
       msg->header.frame_id.c_str());
     cloud.header.frame_id = msg->header.frame_id;
@@ -831,7 +837,8 @@ void DepthToCloudNode::depthImageCallback(
       std::max(
         1,
         static_cast<int>(stats_log_period_sec_ * 1000.0)),
-      "深度点云统计: valid=%zu colored=%zu invalid=%zu range_rejected=%zu color_rejected=%zu stride=%d process_ms=%.2f frame='%s'",
+      "深度点云统计: valid=%zu colored=%zu invalid=%zu range_rejected=%zu "
+      "color_rejected=%zu stride=%d process_ms=%.2f frame='%s'",
       valid_points,
       colored_points,
       invalid_count,

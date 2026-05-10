@@ -10,6 +10,7 @@ cloud_fusion_node:
 
     enable_camera_fusion: true
     max_sync_interval_sec: 0.1
+    tf_lookup_timeout_sec: 0.05
 
     # Default modeling input should be the fused output, not the pre-fusion FAST-LIO bridge.
     publish_model_cloud: true

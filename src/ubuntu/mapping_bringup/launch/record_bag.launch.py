@@ -21,7 +21,10 @@ def generate_launch_description():
             DeclareLaunchArgument("output_dir", default_value="bags/mapping"),
             DeclareLaunchArgument(
                 "topics",
-                default_value="/fusion/cloud /fusion/cloud/fused /model/cloud /system/state /depth_camera/points",
+                default_value=(
+                    "/fusion/cloud /fusion/cloud/fused /model/cloud "
+                    "/system/state /depth_camera/points"
+                ),
                 description="Space separated topic list recorded by ros2 bag.",
             ),
             OpaqueFunction(function=_record_setup),

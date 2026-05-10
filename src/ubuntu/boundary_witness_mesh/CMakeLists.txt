@@ -52,6 +52,7 @@ if(BUILD_TESTING)
   )
 
   find_package(ament_lint_auto REQUIRED)
+  # Package-level LICENSE files are kept; source files intentionally omit per-file MIT headers.
   set(ament_cmake_copyright_FOUND TRUE)
   set(ament_cmake_cpplint_FOUND TRUE)
   ament_lint_auto_find_test_dependencies()

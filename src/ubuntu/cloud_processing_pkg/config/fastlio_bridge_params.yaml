@@ -24,6 +24,7 @@ fast_lio_bridge_node:
     enable_horizontal_fov_filter: false
     horizontal_fov_center_deg: 0.0
     horizontal_fov_deg: 360.0
+    tf_lookup_timeout_sec: 0.05
     voxel_leaf_size_m: 0.08
     enable_statistical_outlier_removal: true
     sor_mean_k: 16

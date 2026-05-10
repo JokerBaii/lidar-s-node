@@ -1,10 +1,10 @@
-#include "boundary_witness_mesh/boundary_witness_mesh.hpp"
 #include "cloud_fusion_pkg/cloud_fusion_node.hpp"
 
 #include <algorithm>
+#include <cinttypes>
 #include <chrono>
-#include <cstring>
 #include <cmath>
+#include <cstring>
 #include <functional>
 #include <limits>
 #include <map>
@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 
+#include "boundary_witness_mesh/boundary_witness_mesh.hpp"
 #include "pcl/filters/statistical_outlier_removal.h"
 #include "pcl/point_cloud.h"
 #include "pcl/point_types.h"
@@ -1198,6 +1199,8 @@ CloudFusionNode::CloudFusionNode(const rclcpp::NodeOptions & options)
     declare_parameter<double>("boundary_witness_hard_skip_shrink_m", 0.50);
   boundary_witness_hard_skip_resource_ =
     declare_parameter<double>("boundary_witness_hard_skip_resource", 1.80);
+  const double tf_lookup_timeout_sec =
+    std::max(0.0, declare_parameter<double>("tf_lookup_timeout_sec", 0.05));
 
   lidar_min_range_m_ = std::max(0.0, lidar_min_range_m_);
   camera_min_range_m_ = std::max(0.0, camera_min_range_m_);
@@ -1220,7 +1223,8 @@ CloudFusionNode::CloudFusionNode(const rclcpp::NodeOptions & options)
   if (voxel_size_m_ <= 0.0) {
     RCLCPP_WARN(
       get_logger(),
-      "fusion_voxel_leaf_size_m <= 0; voxel fusion is disabled and input geometry will pass through.");
+      "fusion_voxel_leaf_size_m <= 0; voxel fusion is disabled and input geometry "
+      "will pass through.");
   }
   sor_mean_k_ = std::max(3, sor_mean_k_);
   sor_stddev_ = std::max(0.1, sor_stddev_);
@@ -1255,7 +1259,7 @@ CloudFusionNode::CloudFusionNode(const rclcpp::NodeOptions & options)
   boundary_witness_hard_skip_resource_ = std::max(0.0, boundary_witness_hard_skip_resource_);
   boundary_witness_cooldown_remaining_ = 0;
 
-  transformer_ = std::make_unique<CloudTransformer>(*this);
+  transformer_ = std::make_unique<CloudTransformer>(*this, tf_lookup_timeout_sec);
 
   const auto qos = rclcpp::SensorDataQoS();
   fused_cloud_pub_ = create_publisher<sensor_msgs::msg::PointCloud2>(output_cloud_topic, qos);
@@ -1285,7 +1289,10 @@ CloudFusionNode::CloudFusionNode(const rclcpp::NodeOptions & options)
     output_cloud_topic.c_str());
   RCLCPP_INFO(
     get_logger(),
-    "fusion mode='voxel_and_meta_perception', voxel=%.3f, lidar_min=%d, color_min=%d, color_radius=%d, max_color_std=%.1f, max_sensor_offset=%.3f, time_tol=%.3f, min_conf=%.2f, sor=%s(k=%d,std=%.2f), lidar_range=[%.2f, %.2f]@'%s', camera_range=[%.2f, %.2f]@'%s'",
+    "fusion mode='voxel_and_meta_perception', voxel=%.3f, lidar_min=%d, "
+    "color_min=%d, color_radius=%d, max_color_std=%.1f, max_sensor_offset=%.3f, "
+    "time_tol=%.3f, min_conf=%.2f, sor=%s(k=%d,std=%.2f), "
+    "tf_timeout=%.3f, lidar_range=[%.2f, %.2f]@'%s', camera_range=[%.2f, %.2f]@'%s'",
     voxel_size_m_,
     min_lidar_pts_,
     min_color_pts_,
@@ -1297,6 +1304,7 @@ CloudFusionNode::CloudFusionNode(const rclcpp::NodeOptions & options)
     sor_enabled_ ? "true" : "false",
     sor_mean_k_,
     sor_stddev_,
+    tf_lookup_timeout_sec,
     lidar_min_range_m_,
     lidar_max_range_m_,
     lidar_origin_frame_.empty() ? "<cloud_origin>" : lidar_origin_frame_.c_str(),
@@ -1305,7 +1313,8 @@ CloudFusionNode::CloudFusionNode(const rclcpp::NodeOptions & options)
     camera_origin_frame_.empty() ? "<cloud_origin>" : camera_origin_frame_.c_str());
   RCLCPP_INFO(
     get_logger(),
-    "boundary witness mesh=%s(axis=%s,stride=%d,epsB=%.3f,epsR=%.3f,capacity=%.2f,min_gap=%.3f,adaptive=%s)",
+    "boundary witness mesh=%s(axis=%s,stride=%d,epsB=%.3f,epsR=%.3f,"
+    "capacity=%.2f,min_gap=%.3f,adaptive=%s)",
     enable_boundary_witness_mesh_ ? "enabled" : "disabled",
     boundary_witness_axis_.c_str(),
     boundary_witness_frame_stride_,
@@ -1570,23 +1579,30 @@ void CloudFusionNode::lidarCloudCallback(sensor_msgs::msg::PointCloud2::ConstSha
         get_logger(),
         *get_clock(),
         std::max(1, static_cast<int>(boundary_witness_log_period_sec_ * 1000.0)),
-        "BWM suppressed camera fusion: suppressed=%llu reason='%s'",
-        static_cast<unsigned long long>(boundary_witness_suppressed_camera_count_),
+        "BWM suppressed camera fusion: suppressed=%" PRIu64 " reason='%s'",
+        static_cast<std::uint64_t>(boundary_witness_suppressed_camera_count_),
         boundary_decision.reason.c_str());
       if (!postprocessSingle(*lidar_cloud, output_cloud)) {
         output_cloud = *lidar_cloud;
       }
-    } else if (camera_ready &&
-      mergeClouds(
-        *lidar_cloud, transformed_camera, camera_time_offset_sec, boundary_decision,
-        output_cloud))
-    {
-      output_cloud.header.stamp = msg->header.stamp;
-      output_cloud.header.frame_id = lidar_cloud->header.frame_id;
     } else {
-      // 相机侧失败不影响主雷达链路，退化为单源点云输出。
-      if (!postprocessSingle(*lidar_cloud, output_cloud)) {
-        output_cloud = *lidar_cloud;
+      const bool merged_with_camera =
+        camera_ready &&
+        mergeClouds(
+        *lidar_cloud,
+        transformed_camera,
+        camera_time_offset_sec,
+        boundary_decision,
+        output_cloud);
+
+      if (merged_with_camera) {
+        output_cloud.header.stamp = msg->header.stamp;
+        output_cloud.header.frame_id = lidar_cloud->header.frame_id;
+      } else {
+        // 相机侧失败不影响主雷达链路，退化为单源点云输出。
+        if (!postprocessSingle(*lidar_cloud, output_cloud)) {
+          output_cloud = *lidar_cloud;
+        }
       }
     }
   } else {
@@ -1606,15 +1622,17 @@ void CloudFusionNode::lidarCloudCallback(sensor_msgs::msg::PointCloud2::ConstSha
       std::max(
         1,
         static_cast<int>(log_period_sec_ * 1000.0)),
-      "融合统计: lidar=%llu camera=%llu published=%llu unmatched_lidar=%llu output_points=%u process_ms=%.2f bwm_adaptive=%llu bwm_suppressed=%llu",
-      static_cast<unsigned long long>(lidar_received_count_),
-      static_cast<unsigned long long>(camera_received_count_),
-      static_cast<unsigned long long>(fused_published_count_),
-      static_cast<unsigned long long>(unmatched_lidar_count_),
+      "融合统计: lidar=%" PRIu64 " camera=%" PRIu64 " published=%" PRIu64
+      " unmatched_lidar=%" PRIu64 " output_points=%u process_ms=%.2f "
+      "bwm_adaptive=%" PRIu64 " bwm_suppressed=%" PRIu64,
+      static_cast<std::uint64_t>(lidar_received_count_),
+      static_cast<std::uint64_t>(camera_received_count_),
+      static_cast<std::uint64_t>(fused_published_count_),
+      static_cast<std::uint64_t>(unmatched_lidar_count_),
       output_cloud.width * output_cloud.height,
       process_ms,
-      static_cast<unsigned long long>(boundary_witness_adaptive_frame_count_),
-      static_cast<unsigned long long>(boundary_witness_suppressed_camera_count_));
+      static_cast<std::uint64_t>(boundary_witness_adaptive_frame_count_),
+      static_cast<std::uint64_t>(boundary_witness_suppressed_camera_count_));
   }
   publishModelCloud(output_cloud);
 }
@@ -1717,8 +1735,9 @@ CloudFusionNode::BoundaryWitnessDecision CloudFusionNode::analyzeBoundaryWitness
       get_logger(),
       *get_clock(),
       std::max(1, static_cast<int>(boundary_witness_log_period_sec_ * 1000.0)),
-      "Boundary Witness Mesh scan ok: scans=%llu lidar_points=%zu camera_points=%zu axis=%s",
-      static_cast<unsigned long long>(boundary_witness_scan_count_),
+      "Boundary Witness Mesh scan ok: scans=%" PRIu64
+      " lidar_points=%zu camera_points=%zu axis=%s",
+      static_cast<std::uint64_t>(boundary_witness_scan_count_),
       lidar_summary.point_count,
       camera_point_count,
       boundary_witness_axis_.c_str());
@@ -1784,10 +1803,11 @@ CloudFusionNode::BoundaryWitnessDecision CloudFusionNode::analyzeBoundaryWitness
       std::max(
         1,
         static_cast<int>(boundary_witness_log_period_sec_ * 1000.0)),
-      "Boundary Witness Mesh conflict: scans=%llu conflicts=%llu certs={%s}, exact_edges=%d, "
-      "objective=%.3f, shrink=%.3f, resource=%.3f, adaptive=%s, suppress_camera=%s, assignments={%s}",
-      static_cast<unsigned long long>(boundary_witness_scan_count_),
-      static_cast<unsigned long long>(boundary_witness_conflict_count_),
+      "Boundary Witness Mesh conflict: scans=%" PRIu64 " conflicts=%" PRIu64
+      " certs={%s}, exact_edges=%d, objective=%.3f, shrink=%.3f, "
+      "resource=%.3f, adaptive=%s, suppress_camera=%s, assignments={%s}",
+      static_cast<std::uint64_t>(boundary_witness_scan_count_),
+      static_cast<std::uint64_t>(boundary_witness_conflict_count_),
       cert_summary.str().c_str(),
       policy.exact_messages,
       policy.objective,
@@ -1801,10 +1821,11 @@ CloudFusionNode::BoundaryWitnessDecision CloudFusionNode::analyzeBoundaryWitness
       get_logger(),
       *get_clock(),
       std::max(1, static_cast<int>(boundary_witness_log_period_sec_ * 1000.0)),
-      "Boundary Witness Mesh conflict has no feasible separator: scans=%llu conflicts=%llu "
+      "Boundary Witness Mesh conflict has no feasible separator: scans=%" PRIu64
+      " conflicts=%" PRIu64 " "
       "certs={%s}",
-      static_cast<unsigned long long>(boundary_witness_scan_count_),
-      static_cast<unsigned long long>(boundary_witness_conflict_count_),
+      static_cast<std::uint64_t>(boundary_witness_scan_count_),
+      static_cast<std::uint64_t>(boundary_witness_conflict_count_),
       cert_summary.str().c_str());
   }
   return decision;
