@@ -1,12 +1,12 @@
 machines:
   fedora_sensor:
     role: depth_camera
-    interface: enp4s0
+    interface: TODO_fedora_sensor_interface
     ip: 172.18.8.9
   ubuntu_mapping:
     role: mapping_main
     interface: wlp130s0
-    ip: 192.168.1.124
+    ip: 192.168.1.131
   windows_modeling:
     role: model_receiver
     ip: 127.0.0.1

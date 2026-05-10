@@ -396,53 +396,59 @@ ping <ubuntu_ip>
 ping <windows_ip>
 ```
 
-当前已知 Fedora 传感器端网络信息：
+当前已知 Ubuntu 主控端网络信息：
 
 | 项目 | 值 |
 | --- | --- |
-| 角色 | Fedora 传感器端 |
-| 有线网卡 | `enp4s0` |
-| IPv4 地址 | `172.18.8.9/24` |
-| 子网 | `172.18.8.0/24` |
-| 用途 | 深度摄像头采集与 ROS 2 话题发布 |
+| 角色 | Ubuntu 主控端 / FAST-LIO2 建图端 |
+| 有线网卡 | `enp129s0` 当前 `NO-CARRIER`，无 IPv4 |
+| Wi-Fi 网卡 | `wlp130s0` |
+| Wi-Fi IPv4 | `192.168.1.131/24` |
+| 当前可用子网 | `192.168.1.0/24` |
+| 用途 | 主控、FAST-LIO2 建图、融合和系统管理 |
 
-Fedora 当前可用的局域网通信接口是 `enp4s0`。调试时建议从 Ubuntu 主控端和 Windows 建模端分别检查：
+Ubuntu 当前只有 Wi-Fi `wlp130s0` 有 IPv4 地址。调试时建议从 Fedora 相机端和
+Windows 建模端分别检查：
 
 ```bash
-ping 172.18.8.9
+ping 192.168.1.131
 ```
 
-`wlo1` 当前处于 `NO-CARRIER` 状态，可以忽略。`FlClash` 是代理或 VPN 虚拟网卡，调试 ROS 2 DDS 发现和跨机话题通信时，如果出现节点互相发现异常，可以先关闭代理/VPN，或确保 DDS 通信绑定到有线网卡 `enp4s0`。
+如果 Fedora 仍是 `172.18.8.9/24`，它和当前 Ubuntu Wi-Fi `192.168.1.131/24`
+不在同一子网。ROS 2 DDS 跨机发现通常需要二者路由可达且组播/防火墙放行；
+现场更简单的做法是把 Ubuntu 的 `enp129s0` 接回 `172.18.8.0/24`，或者让 Fedora
+也接入 `192.168.1.0/24`。
 
-注意：`172.18.8.9` 是 Fedora 传感器端 IP，不应填入 MID360 的 `host_net_info`，除非 MID360 实际连接在 Fedora 上。按当前架构，MID360 连接 Ubuntu 主控端时，Livox 配置中的主机 IP 应填写 Ubuntu 上连接 MID360 的网卡地址。
+注意：Livox `MID360_config.json` 的 `host_net_info` 应填写实际连接 MID360 的
+Ubuntu 网卡地址。如果 MID360 接在另一块专用网卡，就填写那块网卡的 IP。
 
-当前已知本机/Ubuntu 开发环境网络信息：
+当前已知 Fedora 传感器端 IP 为 `172.18.8.9/24`，网卡名以 Fedora 相机端
+`ip -brief addr` 的输出为准：
 
-| 项目 | 值 |
-| --- | --- |
-| 主机名 | `ubuntu2204` |
-| 角色 | Ubuntu 主控端 / 开发调试机 |
-| 当前可用网卡 | `wlp130s0` |
-| IPv4 地址 | `192.168.1.124/24` |
-| 子网 | `192.168.1.0/24` |
-| 默认网关 | `192.168.1.1` |
-| 用途 | 本机开发、编译、ROS 2 调试 |
+```bash
+ip -brief addr
+```
 
-当前本机通过 `wlp130s0` 接入 `192.168.1.0/24` 网络。Fedora 传感器端当前在 `172.18.8.0/24` 网络，两者不在同一子网；如果没有上级路由、静态路由或同一局域网桥接，ROS 2 DDS 自动发现和跨机话题通信可能无法互通。
+如果 Fedora 相机端能接入 `172.18.8.0/24`，优先用和 Ubuntu 同网段的网卡做
+ROS 2 DDS 发现和 `/depth_camera/points` 跨机话题通信。如果 Fedora 不在这个网段，
+需要先处理路由、交换机或网卡连接。
 
 建议在两台机器之间分别检查：
 
 ```bash
-# 在本机/Ubuntu 开发环境检查 Fedora
+# 在 Ubuntu 主控端检查 Fedora
 ping 172.18.8.9
 
-# 在 Fedora 检查本机/Ubuntu 开发环境
-ping 192.168.1.124
+# 在 Fedora 检查 Ubuntu 主控端
+ping 192.168.1.131
 ```
 
-如果互相 `ping` 不通，优先把 Fedora、Ubuntu 主控端和 Windows 建模端接入同一网段，或配置明确的路由策略。调试 ROS 2 多机通信时，三台机器除 IP 路由可达外，还需要保持 `ROS_DOMAIN_ID`、`RMW_IMPLEMENTATION` 和防火墙策略一致。
+如果互相 `ping` 不通，先处理 Fedora 和 Ubuntu 主控之间的有线链路。调试 ROS 2
+多机通信时，三台机器除 IP 路由可达外，还需要保持 `ROS_DOMAIN_ID`、
+`RMW_IMPLEMENTATION` 和防火墙策略一致。
 
-注意：`192.168.1.124` 是当前本机 `wlp130s0` 的地址。如果 MID360 不是连接在这块网卡上，不要把该地址填入 Livox `MID360_config.json` 的 `host_net_info`。MID360 配置应使用实际连接雷达的 Ubuntu 网卡地址，并且该网卡需要和 MID360 雷达 IP 处在可通信的网络中。
+注意：Livox `MID360_config.json` 的 `host_net_info` 应填写实际连接 MID360 的 Ubuntu
+网卡地址。如果 MID360 接在另一块专用网卡，就填写那块网卡的 IP。
 
 ROS 2 话题检查：
 
