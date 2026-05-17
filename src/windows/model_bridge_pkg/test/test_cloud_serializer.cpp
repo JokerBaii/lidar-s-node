@@ -70,7 +70,9 @@ sensor_msgs::msg::PointCloud2 makeCloud()
   cloud.point_step = 8U;
   cloud.row_step = 16U;
   cloud.is_dense = true;
-  cloud.data = {0U, 1U, 2U, 3U, 4U, 5U, 6U, 7U};
+  cloud.data = {
+    0U, 1U, 2U, 3U, 4U, 5U, 6U, 7U,
+    8U, 9U, 10U, 11U, 12U, 13U, 14U, 15U};
   return cloud;
 }
 

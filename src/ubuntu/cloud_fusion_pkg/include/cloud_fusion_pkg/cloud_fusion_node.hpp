@@ -2,6 +2,7 @@
 
 #include <memory>
 #include <mutex>
+#include <deque>
 #include <string>
 
 #include "cloud_fusion_pkg/cloud_transformer.hpp"
@@ -115,13 +116,15 @@ private:
   SyncPolicy sync_policy_;  ///< 激光与相机点云时间同步策略。
 
   mutable std::mutex camera_mutex_;  ///< 保护相机点云快照的互斥锁。
-  sensor_msgs::msg::PointCloud2::ConstSharedPtr latest_camera_cloud_;  ///< 最近一次收到的相机点云。
-  bool has_camera_cloud_;  ///< 是否已经收到可用于匹配的相机点云。
+  std::deque<sensor_msgs::msg::PointCloud2::ConstSharedPtr> camera_cloud_buffer_;  ///< 有界相机点云缓存。
 
   std::string output_frame_id_;  ///< 融合输出目标坐标系，空值表示沿用激光点云坐标系。
   std::string cloud_type_;  ///< 发布 ModelCloud 时写入的点云类型标识。
   bool enable_camera_fusion_;  ///< 是否启用相机点云融合。
+  bool enable_camera_geometry_fusion_;  ///< 是否允许相机点云补充几何体素。
   bool publish_model_cloud_;  ///< 是否发布建模端 ModelCloud 消息。
+  std::size_t camera_buffer_size_;  ///< 相机帧缓存最大帧数。
+  double camera_buffer_max_age_sec_;  ///< 相机帧缓存最大保留时间差，单位秒。
   double lidar_min_range_m_;  ///< 激光点云保留的最小距离，单位米。
   double lidar_max_range_m_;  ///< 激光点云保留的最大距离，单位米，0 表示不限制。
   double camera_min_range_m_;  ///< 相机点云保留的最小距离，单位米。
@@ -131,11 +134,14 @@ private:
   double voxel_size_m_;  ///< 体素边长，单位米。
   int min_lidar_pts_;  ///< 生成一个体素输出所需的最小 LiDAR 点数。
   int min_color_pts_;  ///< 元感知层信任一个颜色观测所需的最小相机点数。
+  int min_camera_geometry_pts_;  ///< 相机几何体素参与输出所需的最小点数。
   int color_search_radius_;  ///< LiDAR 点查询颜色体素时的邻域半径，单位体素。
   double max_color_stddev_;  ///< 信任颜色体素的最大 RGB 标准差，0 表示不限制。
   double max_sensor_offset_m_;  ///< LiDAR/Camera 体素质心允许的最大距离，0 表示不限制。
   double color_time_tol_sec_;  ///< 相机颜色参与上色的时间置信度衰减尺度，单位秒。
   double min_color_conf_;  ///< 元感知颜色赋值所需的最小综合置信度。
+  double camera_geometry_weight_;  ///< 共享体素中相机几何质心的最大融合权重。
+  double camera_only_min_conf_;  ///< camera-only 体素输出前所需的最低几何置信度。
   bool sor_enabled_;  ///< 是否启用统计离群点滤波。
   int sor_mean_k_;  ///< SOR 邻域平均点数参数。
   double sor_stddev_;  ///< SOR 标准差倍数阈值。
@@ -164,6 +170,11 @@ private:
   u64 camera_received_count_;  ///< 已接收相机点云帧数。
   u64 fused_published_count_;  ///< 已发布融合点云帧数。
   u64 unmatched_lidar_count_;  ///< 未匹配到相机点云的激光帧数。
+  u64 unmatched_no_camera_count_;  ///< 未收到任何可用相机帧的激光帧数。
+  u64 unmatched_out_of_sync_count_;  ///< 相机缓存存在但时间不同步的激光帧数。
+  u64 camera_tf_failure_count_;  ///< 相机点云 TF 或距离过滤失败次数。
+  u64 fusion_failure_count_;  ///< 相机参与融合但融合失败并退化为 LiDAR-only 的次数。
+  u64 camera_geometry_without_color_count_;  ///< 相机几何参与但缺少真实 RGB 的次数。
   u64 boundary_witness_scan_count_;  ///< 已执行边界见证扫描次数。
   u64 boundary_witness_conflict_count_;  ///< 已检测到的边界见证冲突次数。
   u64 boundary_witness_adaptive_frame_count_;  ///< 已应用边界见证自适应控制的帧数。

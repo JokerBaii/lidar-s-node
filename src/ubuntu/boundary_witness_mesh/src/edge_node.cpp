@@ -1,11 +1,45 @@
 #include "boundary_witness_mesh/edge_node.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <stdexcept>
 #include <utility>
 
 namespace boundary_witness_mesh
 {
+
+namespace
+{
+
+bool hasNegativeHalfExtent(const StepState & step)
+{
+  return step.half_extent.x < 0.0 ||
+         step.half_extent.y < 0.0 ||
+         step.half_extent.z < 0.0;
+}
+
+Box3 expandedBoundaryBox(const StepState & step, double eps_boundary)
+{
+  return Box3{
+    Vec3{
+      step.center.x - step.half_extent.x - eps_boundary,
+      step.center.y - step.half_extent.y - eps_boundary,
+      step.center.z - step.half_extent.z - eps_boundary},
+    Vec3{
+      step.center.x + step.half_extent.x + eps_boundary,
+      step.center.y + step.half_extent.y + eps_boundary,
+      step.center.z + step.half_extent.z + eps_boundary}};
+}
+
+double boundaryDiameter(const StepState & step)
+{
+  return 2.0 * std::sqrt(
+    step.half_extent.x * step.half_extent.x +
+    step.half_extent.y * step.half_extent.y +
+    step.half_extent.z * step.half_extent.z);
+}
+
+}  // namespace
 
 EdgeNode::EdgeNode(int id, std::string name, int horizon)
 : id_(id), name_(std::move(name)), horizon_(horizon)
@@ -19,6 +53,9 @@ void EdgeNode::addCandidate(const CandidatePlan & plan)
 {
   if (plan.steps.size() != static_cast<size_t>(horizon_)) {
     throw std::invalid_argument("boundary witness candidate length must match edge horizon");
+  }
+  if (std::any_of(plan.steps.begin(), plan.steps.end(), hasNegativeHalfExtent)) {
+    throw std::invalid_argument("boundary witness 3D half extents must be non-negative");
   }
   candidates_.push_back(plan);
 }
@@ -56,17 +93,15 @@ WitnessSketch EdgeNode::buildSoundSketch(
   sketch.certified_eps_boundary = eps_boundary;
   sketch.certified_eps_resource = eps_resource;
 
-  const auto raw_values = static_cast<double>(plan->steps.size() * 9U + 1U);
+  const auto raw_values = static_cast<double>(plan->steps.size() * 15U + 1U);
   sketch.compression_ratio = raw_values > 0.0 ?
-    static_cast<double>(plan->steps.size() * 4U) / raw_values : 1.0;
+    static_cast<double>(plan->steps.size() * 9U) / raw_values : 1.0;
 
-  sketch.boundary_lo_hi.reserve(plan->steps.size());
+  sketch.boundary_boxes.reserve(plan->steps.size());
   sketch.resource_lo_hi.reserve(plan->steps.size());
   sketch.safety_lb.reserve(plan->steps.size());
   for (const auto & step : plan->steps) {
-    sketch.boundary_lo_hi.push_back(
-      {step.center - step.half_width - eps_boundary,
-        step.center + step.half_width + eps_boundary});
+    sketch.boundary_boxes.push_back(expandedBoundaryBox(step, eps_boundary));
     sketch.resource_lo_hi.push_back(
       {std::max(0.0, step.resource - eps_resource),
         step.resource + eps_resource});
@@ -81,14 +116,19 @@ ExactWitness EdgeNode::buildExactWitness(int plan_id) const
   return ExactWitness{id_, plan_id, horizon_, plan->steps};
 }
 
-double EdgeNode::boundaryWidthForPlan(int plan_id) const
+double EdgeNode::boundarySizeForPlan(int plan_id) const
 {
   const CandidatePlan * plan = getPlan(plan_id);
   double sum = 0.0;
   for (const auto & step : plan->steps) {
-    sum += 2.0 * step.half_width;
+    sum += boundaryDiameter(step);
   }
   return sum / std::max(1, static_cast<int>(plan->steps.size()));
+}
+
+double EdgeNode::boundaryWidthForPlan(int plan_id) const
+{
+  return boundarySizeForPlan(plan_id);
 }
 
 const CandidatePlan * EdgeNode::getPlan(int plan_id) const

@@ -10,6 +10,8 @@ cloud_fusion_node:
 
     enable_camera_fusion: true
     max_sync_interval_sec: 0.1
+    camera_buffer_size: 5
+    camera_buffer_max_age_sec: 1.0
     tf_lookup_timeout_sec: 0.05
 
     # Default modeling input should be the fused output, not the pre-fusion FAST-LIO bridge.
@@ -28,6 +30,11 @@ cloud_fusion_node:
     min_lidar_voxel_points: 1
     # 元感知层：颜色证据可信前所需的最小相机彩色点数。
     min_color_voxel_points: 2
+    # 相机几何补充：LiDAR 仍主导共享体素，相机只做近场补洞和小权重质心补偿。
+    enable_camera_geometry_fusion: true
+    min_camera_geometry_voxel_points: 4
+    camera_geometry_weight: 0.20
+    camera_only_min_confidence: 0.30
     # 搜索邻域颜色体素，降低体素边界抖动造成的颜色空洞。
     color_voxel_neighbor_radius: 1
     # 元感知层：拒绝 RGB 分布不稳定的颜色体素，0 表示关闭该检查。

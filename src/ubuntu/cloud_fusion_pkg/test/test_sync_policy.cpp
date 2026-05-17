@@ -34,3 +34,29 @@ TEST(SyncPolicyTest, AllowsRuntimeToleranceUpdate)
   policy.setMaxInterval(0.05);
   EXPECT_TRUE(policy.isWithinTolerance(base, fifty_ms_later));
 }
+
+TEST(SyncPolicyTest, SelectsClosestCandidateWithinTolerance)
+{
+  cloud_fusion_pkg::SyncPolicy policy(0.05);
+  const rclcpp::Time lidar(10, 0, RCL_ROS_TIME);
+  const std::vector<rclcpp::Time> camera_stamps{
+    lidar + rclcpp::Duration(0, 45000000),
+    lidar - rclcpp::Duration(0, 10000000),
+    lidar + rclcpp::Duration(0, 20000000)};
+
+  const auto selected = policy.selectClosest(lidar, camera_stamps);
+
+  ASSERT_TRUE(selected.has_value());
+  EXPECT_EQ(*selected, 1U);
+}
+
+TEST(SyncPolicyTest, RejectsClosestCandidateOutsideTolerance)
+{
+  cloud_fusion_pkg::SyncPolicy policy(0.01);
+  const rclcpp::Time lidar(10, 0, RCL_ROS_TIME);
+  const std::vector<rclcpp::Time> camera_stamps{
+    lidar - rclcpp::Duration(0, 11000000),
+    lidar + rclcpp::Duration(0, 20000000)};
+
+  EXPECT_FALSE(policy.selectClosest(lidar, camera_stamps).has_value());
+}

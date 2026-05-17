@@ -2,7 +2,7 @@
 <package format="3">
   <name>boundary_witness_mesh</name>
   <version>0.0.0</version>
-  <description>Boundary Witness Mesh sketch, exactification, and separator synthesis library.</description>
+  <description>3D Boundary Witness Mesh sketch, exactification, and separator synthesis library.</description>
   <maintainer email="by17815777533@gmail.com">jokerbai</maintainer>
   <license>MIT</license>
 

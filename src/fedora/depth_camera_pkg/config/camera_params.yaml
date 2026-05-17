@@ -26,7 +26,7 @@ depth_camera:
     statistics_log_period_sec: 5.0
 
     publish_cloud: true
-    use_color: false
+    use_color: true
     # true: color image has already been aligned to depth image by the camera driver.
     # false: project depth points into color image using TF depth_frame -> color_frame.
     color_registered_to_depth: false

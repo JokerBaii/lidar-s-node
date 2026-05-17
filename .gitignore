@@ -11,9 +11,7 @@ bags/
 *.mcap
 
 # Generated point clouds, meshes, and exported maps
-data/pcd/*
-data/ply/*
-data/mesh/*
+data/
 *.pcd
 *.ply
 *.stl

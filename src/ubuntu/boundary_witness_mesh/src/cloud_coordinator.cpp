@@ -6,6 +6,42 @@
 namespace boundary_witness_mesh
 {
 
+namespace
+{
+
+bool separatedOnAxis(
+  double a_lo,
+  double a_hi,
+  double b_lo,
+  double b_hi,
+  double min_gap)
+{
+  return a_hi + min_gap < b_lo || b_hi + min_gap < a_lo;
+}
+
+bool boxesOverlapWithGap(const Box3 & a, const Box3 & b, double min_gap)
+{
+  return !(
+    separatedOnAxis(a.lo.x, a.hi.x, b.lo.x, b.hi.x, min_gap) ||
+    separatedOnAxis(a.lo.y, a.hi.y, b.lo.y, b.hi.y, min_gap) ||
+    separatedOnAxis(a.lo.z, a.hi.z, b.lo.z, b.hi.z, min_gap));
+}
+
+Box3 stepBoundaryBox(const StepState & step)
+{
+  return Box3{
+    Vec3{
+      step.center.x - step.half_extent.x,
+      step.center.y - step.half_extent.y,
+      step.center.z - step.half_extent.z},
+    Vec3{
+      step.center.x + step.half_extent.x,
+      step.center.y + step.half_extent.y,
+      step.center.z + step.half_extent.z}};
+}
+
+}  // namespace
+
 CloudCoordinator::CloudCoordinator(
   double shared_capacity,
   double min_gap,
@@ -27,16 +63,17 @@ std::vector<ConflictCertificate> CloudCoordinator::detectConflicts(
       cert.edge_b = sketches[j].edge_id;
 
       const auto steps = std::min(
-        {sketches[i].boundary_lo_hi.size(),
-          sketches[j].boundary_lo_hi.size(),
+        {sketches[i].boundary_boxes.size(),
+          sketches[j].boundary_boxes.size(),
           sketches[i].resource_lo_hi.size(),
           sketches[j].resource_lo_hi.size(),
           sketches[i].safety_lb.size(),
           sketches[j].safety_lb.size()});
       for (size_t k = 0; k < steps; ++k) {
         const bool boundary_overlap =
-          !(sketches[i].boundary_lo_hi[k].hi + min_gap_ < sketches[j].boundary_lo_hi[k].lo ||
-          sketches[j].boundary_lo_hi[k].hi + min_gap_ < sketches[i].boundary_lo_hi[k].lo);
+          boxesOverlapWithGap(
+          sketches[i].boundary_boxes[k], sketches[j].boundary_boxes[k],
+          min_gap_);
         const bool resource_over =
           sketches[i].resource_lo_hi[k].hi + sketches[j].resource_lo_hi[k].hi > capacity_;
         const bool weak_safety =
@@ -129,14 +166,14 @@ GlobalSeparatorPolicy CloudCoordinator::synthesize(
     }
 
     const int pid = best.chosen_plan_index[i];
-    const double base = edge->boundaryWidthForPlan(default_plan.at(edge_ids[i]));
-    const double cur = edge->boundaryWidthForPlan(pid);
+    const double base = edge->boundarySizeForPlan(default_plan.at(edge_ids[i]));
+    const double cur = edge->boundarySizeForPlan(pid);
     const double shrink = std::max(0.0, base - cur);
     std::ostringstream why;
     if (pid == default_plan.at(edge_ids[i])) {
       why << "keep local plan";
     } else {
-      why << "switch to plan " << pid << " to separate risky boundary overlap";
+      why << "switch to plan " << pid << " to separate risky 3D boundary overlap";
     }
     policy.assignments.push_back({edge_ids[i], pid, why.str(), shrink});
   }
@@ -147,11 +184,8 @@ bool CloudCoordinator::pairFeasible(const CandidatePlan & a, const CandidatePlan
 {
   const size_t steps = std::min(a.steps.size(), b.steps.size());
   for (size_t k = 0; k < steps; ++k) {
-    const double a_lo = a.steps[k].center - a.steps[k].half_width;
-    const double a_hi = a.steps[k].center + a.steps[k].half_width;
-    const double b_lo = b.steps[k].center - b.steps[k].half_width;
-    const double b_hi = b.steps[k].center + b.steps[k].half_width;
-    const bool overlap = !(a_hi + min_gap_ < b_lo || b_hi + min_gap_ < a_lo);
+    const bool overlap =
+      boxesOverlapWithGap(stepBoundaryBox(a.steps[k]), stepBoundaryBox(b.steps[k]), min_gap_);
     const bool resource_ok = a.steps[k].resource + b.steps[k].resource <= capacity_;
     const bool safety_ok = a.steps[k].safety > 0.0 && b.steps[k].safety > 0.0;
     if (overlap || !resource_ok || !safety_ok) {
@@ -266,9 +300,9 @@ CloudCoordinator::EvalResult CloudCoordinator::evaluateAssignment(
     ev.total_cost += plan_i->local_cost;
     double widest = 0.0;
     for (const auto & plan : edge_i->candidates()) {
-      widest = std::max(widest, edge_i->boundaryWidthForPlan(plan.plan_id));
+      widest = std::max(widest, edge_i->boundarySizeForPlan(plan.plan_id));
     }
-    ev.total_shrink += std::max(0.0, widest - edge_i->boundaryWidthForPlan(chosen[i]));
+    ev.total_shrink += std::max(0.0, widest - edge_i->boundarySizeForPlan(chosen[i]));
 
     for (size_t j = i + 1; j < edge_ids.size(); ++j) {
       const EdgeNode * edge_j = nullptr;

@@ -92,6 +92,29 @@ if(BUILD_TESTING)
     rclcpp
   )
 
+  ament_add_gtest(test_boundary_witness_runtime
+    test/test_boundary_witness_runtime.cpp
+    src/cloud_transformer.cpp
+    src/sync_policy.cpp
+  )
+  target_include_directories(test_boundary_witness_runtime PRIVATE
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  )
+  ament_target_dependencies(test_boundary_witness_runtime
+    rclcpp
+    std_msgs
+    sensor_msgs
+    geometry_msgs
+    tf2
+    tf2_ros
+    tf2_sensor_msgs
+    message_filters
+    pcl_ros
+    pcl_conversions
+    robot_interfaces
+    boundary_witness_mesh
+  )
+
   ament_lint_auto_find_test_dependencies()
 endif()
 

@@ -4,6 +4,8 @@
 #include <sstream>
 #include <string>
 
+#include "model_bridge_pkg/msmp_packet.hpp"
+
 namespace model_bridge_pkg
 {
 
@@ -17,20 +19,6 @@ void appendUint32BE(std::vector<u8> & output, u32 value)
   output.push_back(static_cast<u8>((value >> 16) & 0xff));
   output.push_back(static_cast<u8>((value >> 8) & 0xff));
   output.push_back(static_cast<u8>(value & 0xff));
-}
-
-u32 crc32(const std::vector<u8> & data)
-{
-  // CRC 只覆盖 payload，接收端可以先读完 header 再校验点云原始字节。
-  u32 crc = 0xffffffffU;
-  for (const auto byte : data) {
-    crc ^= static_cast<u32>(byte);
-    for (int bit = 0; bit < 8; ++bit) {
-      const u32 mask = 0U - (crc & 1U);
-      crc = (crc >> 1U) ^ (0xedb88320U & mask);
-    }
-  }
-  return ~crc;
 }
 
 std::string sanitize(std::string value)
@@ -78,7 +66,7 @@ std::vector<u8> CloudSerializer::serialize(
   header << "is_dense=" << (cloud.is_dense ? 1 : 0) << '\n';
   header << "fields=" << fieldsToString(cloud) << '\n';
   header << "payload_bytes=" << cloud.data.size() << '\n';
-  header << "payload_crc32=" << crc32(cloud.data) << '\n';
+  header << "payload_crc32=" << msmpCrc32(cloud.data) << '\n';
 
   const auto header_text = header.str();
 

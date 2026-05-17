@@ -161,13 +161,22 @@ struct GeometryStats
   double sum_x = 0.0;
   double sum_y = 0.0;
   double sum_z = 0.0;
+  double sum_x2 = 0.0;
+  double sum_y2 = 0.0;
+  double sum_z2 = 0.0;
   u32 count = 0U;
 
   void add(const pcl::PointXYZRGB & point)
   {
-    sum_x += static_cast<double>(point.x);
-    sum_y += static_cast<double>(point.y);
-    sum_z += static_cast<double>(point.z);
+    const auto x = static_cast<double>(point.x);
+    const auto y = static_cast<double>(point.y);
+    const auto z = static_cast<double>(point.z);
+    sum_x += x;
+    sum_y += y;
+    sum_z += z;
+    sum_x2 += x * x;
+    sum_y2 += y * y;
+    sum_z2 += z * z;
     ++count;
   }
 
@@ -193,6 +202,35 @@ struct GeometryStats
     point.a = 0U;
     return point;
   }
+
+  double centroidDistanceSq(const pcl::PointXYZRGB & point) const
+  {
+    if (count == 0U) {
+      return std::numeric_limits<double>::infinity();
+    }
+
+    const auto inv = 1.0 / static_cast<double>(count);
+    const auto dx = static_cast<double>(point.x) - sum_x * inv;
+    const auto dy = static_cast<double>(point.y) - sum_y * inv;
+    const auto dz = static_cast<double>(point.z) - sum_z * inv;
+    return dx * dx + dy * dy + dz * dz;
+  }
+
+  double spatialStddev() const
+  {
+    if (count == 0U) {
+      return std::numeric_limits<double>::infinity();
+    }
+
+    const auto inv = 1.0 / static_cast<double>(count);
+    const auto mean_x = sum_x * inv;
+    const auto mean_y = sum_y * inv;
+    const auto mean_z = sum_z * inv;
+    const auto var_x = std::max(0.0, sum_x2 * inv - mean_x * mean_x);
+    const auto var_y = std::max(0.0, sum_y2 * inv - mean_y * mean_y);
+    const auto var_z = std::max(0.0, sum_z2 * inv - mean_z * mean_z);
+    return std::sqrt((var_x + var_y + var_z) / 3.0);
+  }
 };
 
 /**
@@ -204,11 +242,13 @@ struct GeometryStats
 struct VoxelCell
 {
   GeometryStats lidar;  ///< 该体素内的 LiDAR 几何观测。
+  GeometryStats camera_geometry;  ///< 该体素内的相机几何观测。
   ColorStats camera;  ///< 该体素内的相机颜色观测。
 };
 
 using VoxelGrid = std::unordered_map<VoxelKey, VoxelCell, VoxelHash>;
 using LidarVoxelKeys = std::vector<VoxelKey>;
+using CameraVoxelKeys = std::vector<VoxelKey>;
 
 /**
  * @brief 元感知层：对体素观测可靠性做自评估。
@@ -236,11 +276,15 @@ struct FusionTuning
   double voxel = 0.05;  ///< 体素边长。
   u32 min_lidar = 1U;  ///< 允许输出体素所需的最小 LiDAR 点数。
   u32 min_color = 2U;  ///< 允许参与上色所需的最小相机彩色点数。
+  bool enable_camera_geometry = true;  ///< 是否允许相机点云补充几何。
+  u32 min_camera_geometry = 4U;  ///< 相机几何体素参与输出所需的最小点数。
   int color_radius = 1;  ///< 查询颜色证据的邻域半径，单位为体素。
   double max_color_std = 55.0;  ///< 颜色标准差上限，过大说明该体素颜色混杂。
   double max_sensor_gap = 0.15;  ///< 相机颜色质心与 LiDAR 体素质心的最大允许距离。
   double frame_score = 1.0;  ///< 由帧时间差得到的整帧时间置信度。
   double min_conf = 0.08;  ///< 颜色真正写入输出点前必须达到的最低综合置信度。
+  double camera_geometry_weight = 0.20;  ///< 共享体素中相机几何质心的最大融合权重。
+  double camera_only_min_conf = 0.30;  ///< camera-only 体素输出前所需的最低几何置信度。
 };
 
 /**
@@ -769,7 +813,8 @@ void addLidarToVoxels(
 void addCameraToVoxels(
   const pcl::PointCloud<pcl::PointXYZRGB> & cloud,
   double voxel_size,
-  VoxelGrid & voxels)
+  VoxelGrid & voxels,
+  CameraVoxelKeys & camera_keys)
 {
   if (cloud.empty() || voxel_size <= 0.0) {
     return;
@@ -777,14 +822,21 @@ void addCameraToVoxels(
 
   const auto inv_leaf = 1.0 / voxel_size;
   for (const auto & point : cloud.points) {
-    if (point.a == 0U ||
-      !std::isfinite(point.x) ||
+    if (!std::isfinite(point.x) ||
       !std::isfinite(point.y) ||
       !std::isfinite(point.z))
     {
       continue;
     }
-    voxels[voxelKey(point, inv_leaf)].camera.add(point);
+    const auto key = voxelKey(point, inv_leaf);
+    auto & cell = voxels[key];
+    if (cell.camera_geometry.count == 0U) {
+      camera_keys.push_back(key);
+    }
+    cell.camera_geometry.add(point);
+    if (point.a != 0U) {
+      cell.camera.add(point);
+    }
   }
 }
 
@@ -896,6 +948,105 @@ bool applyMetaColor(
 }
 
 /**
+ * @brief 评估相机几何体素自身是否稳定，供 camera-only 输出和共享体素补偿使用。
+ */
+double cameraGeometryConfidence(const GeometryStats & camera, const FusionTuning & tuning)
+{
+  if (!tuning.enable_camera_geometry ||
+    !camera.hasEnoughSamples(tuning.min_camera_geometry) ||
+    tuning.frame_score <= 0.0 ||
+    tuning.voxel <= 0.0)
+  {
+    return 0.0;
+  }
+
+  const auto spatial_stddev = camera.spatialStddev();
+  const auto stddev_limit = std::max(tuning.voxel * 1.5, 1.0e-6);
+  if (!std::isfinite(spatial_stddev) || spatial_stddev > stddev_limit) {
+    return 0.0;
+  }
+
+  const auto support = std::min(
+    1.0,
+    static_cast<double>(camera.count) /
+    static_cast<double>(std::max<u32>(tuning.min_camera_geometry * 2U, 1U)));
+  const auto stability = std::clamp(1.0 - spatial_stddev / stddev_limit, 0.05, 1.0);
+  return support * stability * tuning.frame_score;
+}
+
+/**
+ * @brief 用相机几何质心对共享体素做小权重补偿，LiDAR 始终保持主导。
+ */
+bool applyCameraGeometrySupplement(
+  const GeometryStats & camera,
+  pcl::PointXYZRGB & point,
+  const FusionTuning & tuning)
+{
+  const auto base_confidence = cameraGeometryConfidence(camera, tuning);
+  if (base_confidence <= 0.0) {
+    return false;
+  }
+
+  double geometry_score = 1.0;
+  const auto dist_sq = camera.centroidDistanceSq(point);
+  if (tuning.max_sensor_gap > 0.0) {
+    if (dist_sq > tuning.max_sensor_gap * tuning.max_sensor_gap) {
+      return false;
+    }
+    const auto sigma_sq = std::max(tuning.max_sensor_gap * tuning.max_sensor_gap, 1.0e-6);
+    geometry_score = std::exp(-0.5 * dist_sq / sigma_sq);
+  }
+
+  const auto weight = std::clamp(tuning.camera_geometry_weight, 0.0, 0.5) *
+    base_confidence * geometry_score;
+  if (weight <= 0.0) {
+    return false;
+  }
+
+  const auto camera_centroid = camera.centroid();
+  point.x = static_cast<float>(
+    static_cast<double>(point.x) * (1.0 - weight) +
+    static_cast<double>(camera_centroid.x) * weight);
+  point.y = static_cast<float>(
+    static_cast<double>(point.y) * (1.0 - weight) +
+    static_cast<double>(camera_centroid.y) * weight);
+  point.z = static_cast<float>(
+    static_cast<double>(point.z) * (1.0 - weight) +
+    static_cast<double>(camera_centroid.z) * weight);
+  return true;
+}
+
+/**
+ * @brief 生成 camera-only 近场补充体素；无 RGB 时输出灰色几何点。
+ */
+bool makeCameraOnlyPoint(
+  const VoxelCell & cell,
+  const FusionTuning & tuning,
+  pcl::PointXYZRGB & point)
+{
+  const auto confidence = cameraGeometryConfidence(cell.camera_geometry, tuning);
+  if (confidence < tuning.camera_only_min_conf) {
+    return false;
+  }
+
+  point = cell.camera_geometry.centroid();
+
+  const auto color_score = evaluateMeta(cell.camera, point, tuning);
+  if (color_score.confidence >= tuning.min_conf) {
+    double r = 0.0;
+    double g = 0.0;
+    double b = 0.0;
+    cell.camera.averageColor(r, g, b);
+    point.r = static_cast<std::uint8_t>(std::clamp(std::lround(r), 0L, 255L));
+    point.g = static_cast<std::uint8_t>(std::clamp(std::lround(g), 0L, 255L));
+    point.b = static_cast<std::uint8_t>(std::clamp(std::lround(b), 0L, 255L));
+    point.a = 255U;
+  }
+
+  return true;
+}
+
+/**
  * @brief 先建体素层，再用元感知层生成融合点云。
  */
 pcl::PointCloud<pcl::PointXYZRGB>::Ptr buildVoxelFusionCloud(
@@ -922,17 +1073,24 @@ pcl::PointCloud<pcl::PointXYZRGB>::Ptr buildVoxelFusionCloud(
 
   VoxelGrid voxels;
   LidarVoxelKeys lidar_keys;
-  const auto use_camera = camera_cloud != nullptr && canUseCameraEvidence(tuning);
+  CameraVoxelKeys camera_keys;
+  const auto use_camera_color = camera_cloud != nullptr && canUseCameraEvidence(tuning);
+  const auto use_camera_geometry =
+    camera_cloud != nullptr && tuning.enable_camera_geometry && tuning.frame_score > 0.0;
+  const auto use_camera = use_camera_color || use_camera_geometry;
   voxels.reserve(lidar_cloud.size() + (use_camera ? camera_cloud->size() : 0U));
   lidar_keys.reserve(lidar_cloud.size());
+  if (use_camera) {
+    camera_keys.reserve(camera_cloud->size());
+  }
 
   // 第一阶段只建体素观测层：LiDAR 决定几何主体，相机只提供可选颜色证据。
   addLidarToVoxels(lidar_cloud, tuning.voxel, voxels, lidar_keys);
   if (use_camera) {
-    addCameraToVoxels(*camera_cloud, tuning.voxel, voxels);
+    addCameraToVoxels(*camera_cloud, tuning.voxel, voxels, camera_keys);
   }
 
-  output->reserve(lidar_keys.size());
+  output->reserve(lidar_keys.size() + camera_keys.size());
   for (const auto & key : lidar_keys) {
     const auto item = voxels.find(key);
     if (item == voxels.end()) {
@@ -945,7 +1103,11 @@ pcl::PointCloud<pcl::PointXYZRGB>::Ptr buildVoxelFusionCloud(
     }
 
     auto point = cell.lidar.centroid();
-    if (use_camera) {
+    if (use_camera_geometry) {
+      // 相机几何只做小权重补偿；LiDAR 仍决定共享体素的主几何。
+      applyCameraGeometrySupplement(cell.camera_geometry, point, tuning);
+    }
+    if (use_camera_color) {
       // 第二阶段才执行元感知判断；判断失败时保留灰色 LiDAR 体素，不强行贴色。
       applyMetaColor(
         voxels,
@@ -954,6 +1116,24 @@ pcl::PointCloud<pcl::PointXYZRGB>::Ptr buildVoxelFusionCloud(
         tuning);
     }
     output->push_back(point);
+  }
+
+  if (use_camera_geometry) {
+    for (const auto & key : camera_keys) {
+      const auto item = voxels.find(key);
+      if (item == voxels.end()) {
+        continue;
+      }
+      const auto & cell = item->second;
+      if (cell.lidar.count > 0U) {
+        continue;
+      }
+
+      pcl::PointXYZRGB point{};
+      if (makeCameraOnlyPoint(cell, tuning, point)) {
+        output->push_back(point);
+      }
+    }
   }
 
   output->width = static_cast<u32>(output->size());
@@ -969,20 +1149,43 @@ struct BoundaryWitnessSummary
   size_t point_count = 0U;
 };
 
-double projectBoundaryWitnessPoint(const pcl::PointXYZRGB & point, const std::string & axis)
+int boundaryWitnessAxisIndex(const std::string & axis)
 {
   if (axis == "y" || axis == "Y") {
-    return static_cast<double>(point.y);
+    return 1;
   }
   if (axis == "z" || axis == "Z") {
-    return static_cast<double>(point.z);
+    return 2;
   }
-  return static_cast<double>(point.x);
+  return 0;
+}
+
+double boundaryWitnessAxisHalfExtent(const bw::Vec3 & half_extent, int axis_index)
+{
+  if (axis_index == 1) {
+    return half_extent.y;
+  }
+  if (axis_index == 2) {
+    return half_extent.z;
+  }
+  return half_extent.x;
+}
+
+void shiftBoundaryWitnessCenter(bw::Vec3 & center, int axis_index, double delta)
+{
+  if (axis_index == 1) {
+    center.y += delta;
+    return;
+  }
+  if (axis_index == 2) {
+    center.z += delta;
+    return;
+  }
+  center.x += delta;
 }
 
 BoundaryWitnessSummary summarizeBoundaryWitnessCloud(
   const sensor_msgs::msg::PointCloud2 & cloud,
-  const std::string & axis,
   double resource_points,
   double min_support_points,
   double safety_scale)
@@ -997,8 +1200,14 @@ BoundaryWitnessSummary summarizeBoundaryWitnessCloud(
     return summary;
   }
 
-  double min_projection = std::numeric_limits<double>::infinity();
-  double max_projection = -std::numeric_limits<double>::infinity();
+  bw::Vec3 min_bound{
+    std::numeric_limits<double>::infinity(),
+    std::numeric_limits<double>::infinity(),
+    std::numeric_limits<double>::infinity()};
+  bw::Vec3 max_bound{
+    -std::numeric_limits<double>::infinity(),
+    -std::numeric_limits<double>::infinity(),
+    -std::numeric_limits<double>::infinity()};
   for (u32 row = 0U; row < cloud.height; ++row) {
     const size_t row_offset = static_cast<size_t>(row) * cloud.row_step;
     for (u32 col = 0U; col < cloud.width; ++col) {
@@ -1030,15 +1239,20 @@ BoundaryWitnessSummary summarizeBoundaryWitnessCloud(
       if (!std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z)) {
         continue;
       }
-      const double projection = projectBoundaryWitnessPoint(point, axis);
-      min_projection = std::min(min_projection, projection);
-      max_projection = std::max(max_projection, projection);
+      min_bound.x = std::min(min_bound.x, static_cast<double>(point.x));
+      min_bound.y = std::min(min_bound.y, static_cast<double>(point.y));
+      min_bound.z = std::min(min_bound.z, static_cast<double>(point.z));
+      max_bound.x = std::max(max_bound.x, static_cast<double>(point.x));
+      max_bound.y = std::max(max_bound.y, static_cast<double>(point.y));
+      max_bound.z = std::max(max_bound.z, static_cast<double>(point.z));
       ++summary.point_count;
     }
   }
 
-  if (summary.point_count == 0U || !std::isfinite(min_projection) ||
-    !std::isfinite(max_projection))
+  if (summary.point_count == 0U || !std::isfinite(min_bound.x) ||
+    !std::isfinite(min_bound.y) || !std::isfinite(min_bound.z) ||
+    !std::isfinite(max_bound.x) || !std::isfinite(max_bound.y) ||
+    !std::isfinite(max_bound.z))
   {
     return summary;
   }
@@ -1046,8 +1260,14 @@ BoundaryWitnessSummary summarizeBoundaryWitnessCloud(
   const double safe_resource_points = std::max(1.0, resource_points);
   const double safe_support_points = std::max(1.0, min_support_points);
   summary.valid = true;
-  summary.step.center = 0.5 * (min_projection + max_projection);
-  summary.step.half_width = std::max(0.001, 0.5 * (max_projection - min_projection));
+  summary.step.center = bw::Vec3{
+    0.5 * (min_bound.x + max_bound.x),
+    0.5 * (min_bound.y + max_bound.y),
+    0.5 * (min_bound.z + max_bound.z)};
+  summary.step.half_extent = bw::Vec3{
+    std::max(0.001, 0.5 * (max_bound.x - min_bound.x)),
+    std::max(0.001, 0.5 * (max_bound.y - min_bound.y)),
+    std::max(0.001, 0.5 * (max_bound.z - min_bound.z))};
   summary.step.resource = std::clamp(
     static_cast<double>(summary.point_count) / safe_resource_points,
     0.0,
@@ -1081,6 +1301,7 @@ double maxBoundaryWitnessResourcePressure(
 void addRuntimeBoundaryWitnessPlans(
   bw::EdgeNode & edge,
   const bw::StepState & observed,
+  const std::string & axis,
   double shrink_ratio,
   double min_gap,
   double shift_direction)
@@ -1089,13 +1310,19 @@ void addRuntimeBoundaryWitnessPlans(
   edge.addCandidate(bw::makeSingleStepPlan(0, "observed", observed, 0.0));
 
   auto shrink = observed;
-  shrink.half_width = std::max(0.001, observed.half_width * safe_shrink);
+  shrink.half_extent = bw::Vec3{
+    std::max(0.001, observed.half_extent.x * safe_shrink),
+    std::max(0.001, observed.half_extent.y * safe_shrink),
+    std::max(0.001, observed.half_extent.z * safe_shrink)};
   shrink.resource = std::clamp(observed.resource * safe_shrink, 0.0, 1.0);
   shrink.safety = std::clamp(observed.safety + 0.10, 0.0, 1.0);
   edge.addCandidate(bw::makeSingleStepPlan(1, "shrink-boundary", shrink, 0.35));
 
   auto separator = shrink;
-  separator.center = observed.center + shift_direction * (observed.half_width + min_gap);
+  const int axis_index = boundaryWitnessAxisIndex(axis);
+  const double shift =
+    shift_direction * (boundaryWitnessAxisHalfExtent(observed.half_extent, axis_index) + min_gap);
+  shiftBoundaryWitnessCenter(separator.center, axis_index, shift);
   separator.resource = std::clamp(observed.resource * safe_shrink * safe_shrink, 0.0, 1.0);
   separator.safety = std::clamp(observed.safety + 0.20, 0.0, 1.0);
   edge.addCandidate(bw::makeSingleStepPlan(2, "separator-shift", separator, 0.70));
@@ -1121,11 +1348,15 @@ std::string summarizeBoundaryWitnessAssignments(
 CloudFusionNode::CloudFusionNode(const rclcpp::NodeOptions & options)
 : Node("cloud_fusion_node", options),
   sync_policy_(declare_parameter<double>("max_sync_interval_sec", 0.1)),
-  has_camera_cloud_(false),
   lidar_received_count_(0),
   camera_received_count_(0),
   fused_published_count_(0),
   unmatched_lidar_count_(0),
+  unmatched_no_camera_count_(0),
+  unmatched_out_of_sync_count_(0),
+  camera_tf_failure_count_(0),
+  fusion_failure_count_(0),
+  camera_geometry_without_color_count_(0),
   boundary_witness_scan_count_(0),
   boundary_witness_conflict_count_(0),
   boundary_witness_adaptive_frame_count_(0),
@@ -1144,7 +1375,13 @@ CloudFusionNode::CloudFusionNode(const rclcpp::NodeOptions & options)
   output_frame_id_ = declare_parameter<std::string>("output_frame_id", "");
   cloud_type_ = declare_parameter<std::string>("cloud_type", "fused_cloud");
   enable_camera_fusion_ = declare_parameter<bool>("enable_camera_fusion", true);
+  enable_camera_geometry_fusion_ =
+    declare_parameter<bool>("enable_camera_geometry_fusion", true);
   publish_model_cloud_ = declare_parameter<bool>("publish_model_cloud", true);
+  camera_buffer_size_ = static_cast<std::size_t>(
+    std::max<i64>(1, declare_parameter<int>("camera_buffer_size", 5)));
+  camera_buffer_max_age_sec_ =
+    declare_parameter<double>("camera_buffer_max_age_sec", 1.0);
   lidar_min_range_m_ = declare_parameter<double>("lidar_min_range_m", 0.1);
   lidar_max_range_m_ = declare_parameter<double>("lidar_max_range_m", 120.0);
   camera_min_range_m_ = declare_parameter<double>("camera_min_range_m", 0.2);
@@ -1156,11 +1393,15 @@ CloudFusionNode::CloudFusionNode(const rclcpp::NodeOptions & options)
   voxel_size_m_ = declare_parameter<double>("fusion_voxel_leaf_size_m", 0.05);
   min_lidar_pts_ = declare_parameter<int>("min_lidar_voxel_points", 1);
   min_color_pts_ = declare_parameter<int>("min_color_voxel_points", 2);
+  min_camera_geometry_pts_ =
+    declare_parameter<int>("min_camera_geometry_voxel_points", 4);
   color_search_radius_ = declare_parameter<int>("color_voxel_neighbor_radius", 1);
   max_color_stddev_ = declare_parameter<double>("max_color_stddev", 55.0);
   max_sensor_offset_m_ = declare_parameter<double>("max_sensor_centroid_offset_m", 0.15);
   color_time_tol_sec_ = declare_parameter<double>("color_time_tolerance_sec", 0.1);
   min_color_conf_ = declare_parameter<double>("min_color_confidence", 0.08);
+  camera_geometry_weight_ = declare_parameter<double>("camera_geometry_weight", 0.20);
+  camera_only_min_conf_ = declare_parameter<double>("camera_only_min_confidence", 0.30);
   sor_enabled_ =
     declare_parameter<bool>("enable_statistical_outlier_removal", true);
   sor_mean_k_ = declare_parameter<int>("sor_mean_k", 12);
@@ -1204,6 +1445,7 @@ CloudFusionNode::CloudFusionNode(const rclcpp::NodeOptions & options)
 
   lidar_min_range_m_ = std::max(0.0, lidar_min_range_m_);
   camera_min_range_m_ = std::max(0.0, camera_min_range_m_);
+  camera_buffer_max_age_sec_ = std::max(0.0, camera_buffer_max_age_sec_);
   if (lidar_max_range_m_ > 0.0 && lidar_max_range_m_ <= lidar_min_range_m_) {
     RCLCPP_WARN(get_logger(), "lidar_max_range_m <= lidar_min_range_m，已关闭激光最大距离过滤。");
     lidar_max_range_m_ = 0.0;
@@ -1215,11 +1457,14 @@ CloudFusionNode::CloudFusionNode(const rclcpp::NodeOptions & options)
   voxel_size_m_ = std::max(0.0, voxel_size_m_);
   min_lidar_pts_ = std::max(1, min_lidar_pts_);
   min_color_pts_ = std::max(1, min_color_pts_);
+  min_camera_geometry_pts_ = std::max(1, min_camera_geometry_pts_);
   color_search_radius_ = std::clamp(color_search_radius_, 0, 2);
   max_color_stddev_ = std::max(0.0, max_color_stddev_);
   max_sensor_offset_m_ = std::max(0.0, max_sensor_offset_m_);
   color_time_tol_sec_ = std::max(0.0, color_time_tol_sec_);
   min_color_conf_ = std::clamp(min_color_conf_, 0.0, 1.0);
+  camera_geometry_weight_ = std::clamp(camera_geometry_weight_, 0.0, 0.5);
+  camera_only_min_conf_ = std::clamp(camera_only_min_conf_, 0.0, 1.0);
   if (voxel_size_m_ <= 0.0) {
     RCLCPP_WARN(
       get_logger(),
@@ -1289,18 +1534,25 @@ CloudFusionNode::CloudFusionNode(const rclcpp::NodeOptions & options)
     output_cloud_topic.c_str());
   RCLCPP_INFO(
     get_logger(),
-    "fusion mode='voxel_and_meta_perception', voxel=%.3f, lidar_min=%d, "
-    "color_min=%d, color_radius=%d, max_color_std=%.1f, max_sensor_offset=%.3f, "
-    "time_tol=%.3f, min_conf=%.2f, sor=%s(k=%d,std=%.2f), "
+    "fusion mode='voxel_meta_dual_geometry', voxel=%.3f, lidar_min=%d, "
+    "color_min=%d, camera_geom=%s(min=%d,weight=%.2f,only_conf=%.2f), "
+    "color_radius=%d, max_color_std=%.1f, max_sensor_offset=%.3f, "
+    "time_tol=%.3f, min_conf=%.2f, camera_buffer=%zu(age=%.2f), sor=%s(k=%d,std=%.2f), "
     "tf_timeout=%.3f, lidar_range=[%.2f, %.2f]@'%s', camera_range=[%.2f, %.2f]@'%s'",
     voxel_size_m_,
     min_lidar_pts_,
     min_color_pts_,
+    enable_camera_geometry_fusion_ ? "true" : "false",
+    min_camera_geometry_pts_,
+    camera_geometry_weight_,
+    camera_only_min_conf_,
     color_search_radius_,
     max_color_stddev_,
     max_sensor_offset_m_,
     color_time_tol_sec_,
     min_color_conf_,
+    camera_buffer_size_,
+    camera_buffer_max_age_sec_,
     sor_enabled_ ? "true" : "false",
     sor_mean_k_,
     sor_stddev_,
@@ -1328,9 +1580,15 @@ CloudFusionNode::CloudFusionNode(const rclcpp::NodeOptions & options)
 void CloudFusionNode::cameraCloudCallback(sensor_msgs::msg::PointCloud2::ConstSharedPtr msg)
 {
   ++camera_received_count_;
+  if (!msg) {
+    return;
+  }
+
   std::lock_guard<std::mutex> lock(camera_mutex_);
-  latest_camera_cloud_ = std::move(msg);
-  has_camera_cloud_ = latest_camera_cloud_ != nullptr;
+  camera_cloud_buffer_.push_back(std::move(msg));
+  while (camera_cloud_buffer_.size() > camera_buffer_size_) {
+    camera_cloud_buffer_.pop_front();
+  }
 }
 
 bool CloudFusionNode::mergeClouds(
@@ -1356,6 +1614,8 @@ bool CloudFusionNode::mergeClouds(
     voxel_size_m_,
     static_cast<u32>(min_lidar_pts_),
     static_cast<u32>(min_color_pts_),
+    enable_camera_geometry_fusion_ && !boundary_decision.suppress_camera,
+    static_cast<u32>(min_camera_geometry_pts_),
     color_search_radius_,
     max_color_stddev_,
     max_sensor_offset_m_ * boundary_decision.sensor_gap_multiplier,
@@ -1364,7 +1624,12 @@ bool CloudFusionNode::mergeClouds(
       boundary_decision.frame_score_multiplier,
       0.0,
       1.0),
-    std::clamp(min_color_conf_ * boundary_decision.min_conf_multiplier, 0.0, 1.0)};
+    std::clamp(min_color_conf_ * boundary_decision.min_conf_multiplier, 0.0, 1.0),
+    camera_geometry_weight_,
+    std::clamp(
+      camera_only_min_conf_ * boundary_decision.min_conf_multiplier,
+      0.0,
+      1.0)};
 
   if (boundary_decision.adaptive) {
     RCLCPP_DEBUG_THROTTLE(
@@ -1379,7 +1644,11 @@ bool CloudFusionNode::mergeClouds(
   }
 
   const pcl::PointCloud<pcl::PointXYZRGB> * camera_ptr = nullptr;
-  if (tuning.voxel <= 0.0 || canUseCameraEvidence(tuning)) {
+  const bool need_camera_cloud =
+    tuning.voxel <= 0.0 ||
+    canUseCameraEvidence(tuning) ||
+    (tuning.enable_camera_geometry && tuning.frame_score > 0.0);
+  if (need_camera_cloud) {
     if (!toXYZRGBCloud(camera_cloud, camera_xyzrgb)) {
       RCLCPP_WARN_THROTTLE(
         get_logger(),
@@ -1387,6 +1656,14 @@ bool CloudFusionNode::mergeClouds(
         2000,
         "Cannot convert camera cloud to XYZRGB for fusion.");
       return false;
+    }
+    if (!hasRealColorSamples(camera_xyzrgb)) {
+      ++camera_geometry_without_color_count_;
+      RCLCPP_WARN_THROTTLE(
+        get_logger(),
+        *get_clock(),
+        5000,
+        "Camera cloud has no RGB fields; using camera geometry only for this frame.");
     }
     camera_ptr = &camera_xyzrgb;
   }
@@ -1481,11 +1758,15 @@ bool CloudFusionNode::postprocessSingle(
     voxel_size_m_,
     static_cast<u32>(min_lidar_pts_),
     static_cast<u32>(min_color_pts_),
+    false,
+    static_cast<u32>(min_camera_geometry_pts_),
     color_search_radius_,
     max_color_stddev_,
     max_sensor_offset_m_,
     1.0,
-    min_color_conf_};
+    min_color_conf_,
+    camera_geometry_weight_,
+    camera_only_min_conf_};
   auto working = buildVoxelFusionCloud(input_xyzrgb, nullptr, tuning);
   working = outlierFilteredCloud(
     working,
@@ -1530,16 +1811,43 @@ void CloudFusionNode::lidarCloudCallback(sensor_msgs::msg::PointCloud2::ConstSha
   double camera_time_offset_sec = 0.0;
 
   if (enable_camera_fusion_) {
-    // 只在互斥区里复制共享指针；后续 TF 和 PCL 处理都使用同一帧只读点云。
+    // 只在互斥区里选择共享指针；后续 TF 和 PCL 处理都使用同一帧只读点云。
     std::lock_guard<std::mutex> lock(camera_mutex_);
-    if (has_camera_cloud_ && latest_camera_cloud_) {
-      const rclcpp::Time lidar_stamp(msg->header.stamp);
-      const rclcpp::Time camera_stamp(latest_camera_cloud_->header.stamp);
-      if (sync_policy_.isWithinTolerance(lidar_stamp, camera_stamp)) {
+    const rclcpp::Time lidar_stamp(msg->header.stamp);
+    if (camera_buffer_max_age_sec_ > 0.0) {
+      camera_cloud_buffer_.erase(
+        std::remove_if(
+          camera_cloud_buffer_.begin(),
+          camera_cloud_buffer_.end(),
+          [lidar_stamp, this](const auto & cloud) {
+            if (!cloud) {
+              return true;
+            }
+            const rclcpp::Time camera_stamp(cloud->header.stamp);
+            return (lidar_stamp - camera_stamp).seconds() > camera_buffer_max_age_sec_;
+          }),
+        camera_cloud_buffer_.end());
+    }
+
+    if (camera_cloud_buffer_.empty()) {
+      ++unmatched_no_camera_count_;
+    } else {
+      std::vector<rclcpp::Time> camera_stamps;
+      camera_stamps.reserve(camera_cloud_buffer_.size());
+      for (const auto & cloud : camera_cloud_buffer_) {
+        camera_stamps.emplace_back(cloud->header.stamp);
+      }
+
+      const auto selected_index = sync_policy_.selectClosest(lidar_stamp, camera_stamps);
+      if (selected_index.has_value()) {
+        const auto & selected = camera_cloud_buffer_[*selected_index];
+        const rclcpp::Time camera_stamp(selected->header.stamp);
         camera_time_offset_sec =
           std::abs(static_cast<double>((camera_stamp - lidar_stamp).nanoseconds())) * 1.0e-9;
-        camera_snapshot = latest_camera_cloud_;
+        camera_snapshot = selected;
         use_camera = true;
+      } else {
+        ++unmatched_out_of_sync_count_;
       }
     }
   }
@@ -1565,6 +1873,9 @@ void CloudFusionNode::lidarCloudCallback(sensor_msgs::msg::PointCloud2::ConstSha
       transformer_->transform(
       range_filtered_camera, lidar_cloud->header.frame_id,
       transformed_camera);
+    if (!camera_ready) {
+      ++camera_tf_failure_count_;
+    }
     if (camera_ready) {
       boundary_camera_cloud = transformed_camera;
       boundary_camera_cloud_ptr = &boundary_camera_cloud;
@@ -1599,6 +1910,9 @@ void CloudFusionNode::lidarCloudCallback(sensor_msgs::msg::PointCloud2::ConstSha
         output_cloud.header.stamp = msg->header.stamp;
         output_cloud.header.frame_id = lidar_cloud->header.frame_id;
       } else {
+        if (camera_ready) {
+          ++fusion_failure_count_;
+        }
         // 相机侧失败不影响主雷达链路，退化为单源点云输出。
         if (!postprocessSingle(*lidar_cloud, output_cloud)) {
           output_cloud = *lidar_cloud;
@@ -1623,12 +1937,19 @@ void CloudFusionNode::lidarCloudCallback(sensor_msgs::msg::PointCloud2::ConstSha
         1,
         static_cast<int>(log_period_sec_ * 1000.0)),
       "融合统计: lidar=%" PRIu64 " camera=%" PRIu64 " published=%" PRIu64
-      " unmatched_lidar=%" PRIu64 " output_points=%u process_ms=%.2f "
-      "bwm_adaptive=%" PRIu64 " bwm_suppressed=%" PRIu64,
+      " unmatched=%" PRIu64 "(none=%" PRIu64 ",sync=%" PRIu64 ")"
+      " camera_tf_fail=%" PRIu64 " fusion_fail=%" PRIu64 " no_rgb=%" PRIu64
+      " output_points=%u process_ms=%.2f bwm_adaptive=%" PRIu64
+      " bwm_suppressed=%" PRIu64,
       static_cast<std::uint64_t>(lidar_received_count_),
       static_cast<std::uint64_t>(camera_received_count_),
       static_cast<std::uint64_t>(fused_published_count_),
       static_cast<std::uint64_t>(unmatched_lidar_count_),
+      static_cast<std::uint64_t>(unmatched_no_camera_count_),
+      static_cast<std::uint64_t>(unmatched_out_of_sync_count_),
+      static_cast<std::uint64_t>(camera_tf_failure_count_),
+      static_cast<std::uint64_t>(fusion_failure_count_),
+      static_cast<std::uint64_t>(camera_geometry_without_color_count_),
       output_cloud.width * output_cloud.height,
       process_ms,
       static_cast<std::uint64_t>(boundary_witness_adaptive_frame_count_),
@@ -1670,7 +1991,6 @@ CloudFusionNode::BoundaryWitnessDecision CloudFusionNode::analyzeBoundaryWitness
 
   const auto lidar_summary = summarizeBoundaryWitnessCloud(
     lidar_cloud,
-    boundary_witness_axis_,
     boundary_witness_resource_points_,
     boundary_witness_min_support_points_,
     1.0);
@@ -1679,6 +1999,7 @@ CloudFusionNode::BoundaryWitnessDecision CloudFusionNode::analyzeBoundaryWitness
     addRuntimeBoundaryWitnessPlans(
       lidar_edge,
       lidar_summary.step,
+      boundary_witness_axis_,
       boundary_witness_shrink_ratio_,
       boundary_witness_min_gap_m_,
       -1.0);
@@ -1690,7 +2011,6 @@ CloudFusionNode::BoundaryWitnessDecision CloudFusionNode::analyzeBoundaryWitness
     const double camera_safety_scale = timeScore(camera_time_offset_sec, color_time_tol_sec_);
     const auto camera_summary = summarizeBoundaryWitnessCloud(
       *camera_cloud,
-      boundary_witness_axis_,
       boundary_witness_resource_points_,
       boundary_witness_min_support_points_,
       camera_safety_scale);
@@ -1700,6 +2020,7 @@ CloudFusionNode::BoundaryWitnessDecision CloudFusionNode::analyzeBoundaryWitness
       addRuntimeBoundaryWitnessPlans(
         camera_edge,
         camera_summary.step,
+        boundary_witness_axis_,
         boundary_witness_shrink_ratio_,
         boundary_witness_min_gap_m_,
         1.0);
@@ -1847,6 +2168,7 @@ void CloudFusionNode::publishModelCloud(const sensor_msgs::msg::PointCloud2 & cl
 
 }  // namespace cloud_fusion_pkg
 
+#ifndef CLOUD_FUSION_PKG_DISABLE_MAIN
 int main(int argc, char ** argv)
 {
   rclcpp::init(argc, argv);
@@ -1854,3 +2176,4 @@ int main(int argc, char ** argv)
   rclcpp::shutdown();
   return 0;
 }
+#endif

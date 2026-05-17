@@ -7,13 +7,23 @@ services:
     network_mode: host
     privileged: true
     ipc: host
+    userns_mode: keep-id
+    security_opt:
+      - label=disable
     environment:
       ROLE: fedora
       ROS_DOMAIN_ID: ${ROS_DOMAIN_ID:-10}
       RMW_IMPLEMENTATION: ${RMW_IMPLEMENTATION:-rmw_fastrtps_cpp}
       ROS_LOCALHOST_ONLY: ${ROS_LOCALHOST_ONLY:-0}
+      DISPLAY: ${DISPLAY}
+      XAUTHORITY: ""
+      QT_QPA_PLATFORM: xcb
+      QT_X11_NO_MITSHM: "1"
+      GDK_BACKEND: x11
+      LIBGL_ALWAYS_SOFTWARE: ${LIBGL_ALWAYS_SOFTWARE:-1}
     volumes:
       - /dev:/dev
+      - /tmp/.X11-unix:/tmp/.X11-unix:ro
 
   ubuntu:
     image: multi-sensor-mapping:humble
@@ -23,6 +33,9 @@ services:
     network_mode: host
     privileged: true
     ipc: host
+    userns_mode: keep-id
+    security_opt:
+      - label=disable
     environment:
       ROLE: ubuntu
       ROS_DOMAIN_ID: ${ROS_DOMAIN_ID:-10}
@@ -31,8 +44,15 @@ services:
       LAUNCH_LIVOX: ${LAUNCH_LIVOX:-true}
       LAUNCH_FASTLIO: ${LAUNCH_FASTLIO:-true}
       FASTLIO_RVIZ: ${FASTLIO_RVIZ:-false}
+      DISPLAY: ${DISPLAY}
+      XAUTHORITY: ""
+      QT_QPA_PLATFORM: xcb
+      QT_X11_NO_MITSHM: "1"
+      GDK_BACKEND: x11
+      LIBGL_ALWAYS_SOFTWARE: ${LIBGL_ALWAYS_SOFTWARE:-1}
     volumes:
       - /dev:/dev
+      - /tmp/.X11-unix:/tmp/.X11-unix:ro
 
   windows:
     image: multi-sensor-mapping:humble
@@ -41,8 +61,19 @@ services:
       dockerfile: Containerfile
     network_mode: host
     ipc: host
+    userns_mode: keep-id
+    security_opt:
+      - label=disable
     environment:
       ROLE: windows
       ROS_DOMAIN_ID: ${ROS_DOMAIN_ID:-10}
       RMW_IMPLEMENTATION: ${RMW_IMPLEMENTATION:-rmw_fastrtps_cpp}
       ROS_LOCALHOST_ONLY: ${ROS_LOCALHOST_ONLY:-0}
+      DISPLAY: ${DISPLAY}
+      XAUTHORITY: ""
+      QT_QPA_PLATFORM: xcb
+      QT_X11_NO_MITSHM: "1"
+      GDK_BACKEND: x11
+      LIBGL_ALWAYS_SOFTWARE: ${LIBGL_ALWAYS_SOFTWARE:-1}
+    volumes:
+      - /tmp/.X11-unix:/tmp/.X11-unix:ro

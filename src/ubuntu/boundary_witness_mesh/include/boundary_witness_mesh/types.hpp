@@ -8,7 +8,17 @@ namespace boundary_witness_mesh
 {
 
 /**
- * @brief 一维闭区间，用于表达认证后的边界或资源范围。
+ * @brief 三维向量，用于表达边界中心、半轴长度或坐标上下界。
+ */
+struct Vec3
+{
+  double x = 0.0;  ///< x 轴分量。
+  double y = 0.0;  ///< y 轴分量。
+  double z = 0.0;  ///< z 轴分量。
+};
+
+/**
+ * @brief 一维闭区间，用于表达认证后的资源范围。
  */
 struct Interval
 {
@@ -17,14 +27,53 @@ struct Interval
 };
 
 /**
+ * @brief 三维轴对齐闭包围盒，用于表达认证后的空间边界范围。
+ */
+struct Box3
+{
+  Vec3 lo;  ///< 三个坐标轴上的下界。
+  Vec3 hi;  ///< 三个坐标轴上的上界。
+};
+
+/**
  * @brief 单个预测步的边界、资源和安全状态。
  */
 struct StepState
 {
-  double center = 0.0;        ///< 中心边界位置。
-  double half_width = 0.0;    ///< 可行边界半宽。
-  double resource = 0.0;      ///< 共享资源占用，通常归一化到 [0, 1]。
-  double safety = 0.0;        ///< 本地安全裕度，>0 表示可接受。
+  Vec3 center;        ///< 三维空间边界中心。
+  Vec3 half_extent;   ///< 三维轴对齐边界半轴长度。
+  double resource = 0.0;  ///< 共享资源占用，通常归一化到 [0, 1]。
+  double safety = 0.0;    ///< 本地安全裕度，>0 表示可接受。
+
+  StepState() = default;
+
+  StepState(
+    Vec3 center_in,
+    Vec3 half_extent_in,
+    double resource_in,
+    double safety_in)
+  : center(center_in),
+    half_extent(half_extent_in),
+    resource(resource_in),
+    safety(safety_in)
+  {
+  }
+
+  /**
+   * @brief 兼容旧的一维状态构造，映射为 x 轴上的薄三维边界。
+   */
+  StepState(
+    double center_x,
+    double half_width,
+    double resource_in,
+    double safety_in)
+  : StepState(
+      Vec3{center_x, 0.0, 0.0},
+      Vec3{half_width, 0.0, 0.0},
+      resource_in,
+      safety_in)
+  {
+  }
 };
 
 /**
@@ -49,7 +98,7 @@ struct WitnessSketch
   double compression_ratio = 0.0;  ///< sketch 相对原始 witness 的近似压缩比。
   double certified_eps_boundary = 0.0;  ///< 边界认证误差上界。
   double certified_eps_resource = 0.0;  ///< 资源认证误差上界。
-  std::vector<Interval> boundary_lo_hi;  ///< 每步认证边界区间。
+  std::vector<Box3> boundary_boxes;  ///< 每步认证三维边界包围盒。
   std::vector<Interval> resource_lo_hi;  ///< 每步认证资源区间。
   std::vector<double> safety_lb;  ///< 每步保守安全裕度下界。
 };
@@ -84,7 +133,7 @@ struct EdgeConstraint
   int edge_id = -1;  ///< 约束作用的边缘节点。
   int assigned_plan_id = -1;  ///< 建议采用的计划编号。
   std::string explanation;  ///< 可读解释。
-  double boundary_shrink = 0.0;  ///< 相对默认计划的平均边界收缩量。
+  double boundary_shrink = 0.0;  ///< 相对默认计划的平均三维边界尺寸收缩量。
 };
 
 /**

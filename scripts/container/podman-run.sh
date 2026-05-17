@@ -9,6 +9,7 @@ common_args=(
   -it
   --network=host
   --ipc=host
+  --userns=keep-id
   --security-opt
   label=disable
   -e
@@ -24,7 +25,7 @@ common_args=(
 x11_args=()
 if [[ "${ENABLE_X11:-auto}" != "false" && -n "${DISPLAY:-}" && -d /tmp/.X11-unix ]]; then
   if command -v xhost >/dev/null 2>&1; then
-    xhost +local: >/dev/null || echo "Warning: xhost authorization failed; GUI apps may not open." >&2
+    xhost "+SI:localuser:$(id -un)" >/dev/null || echo "Warning: xhost authorization failed; GUI apps may not open." >&2
   else
     echo "Warning: xhost not found; GUI apps may not open." >&2
   fi
@@ -43,7 +44,7 @@ if [[ "${ENABLE_X11:-auto}" != "false" && -n "${DISPLAY:-}" && -d /tmp/.X11-unix
     -e
     "LIBGL_ALWAYS_SOFTWARE=${LIBGL_ALWAYS_SOFTWARE:-1}"
     -v
-    /tmp/.X11-unix:/tmp/.X11-unix:rw
+    /tmp/.X11-unix:/tmp/.X11-unix:ro
   )
 fi
 

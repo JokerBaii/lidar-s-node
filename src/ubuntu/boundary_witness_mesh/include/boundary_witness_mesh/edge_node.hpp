@@ -54,10 +54,10 @@ public:
   const std::vector<CandidatePlan> & candidates() const;
 
   /**
-   * @brief 根据指定计划生成认证 SOUND sketch。
+   * @brief 根据指定计划生成认证三维 SOUND sketch。
    *
    * @param chosen_plan_id 默认计划编号。
-   * @param eps_boundary 边界认证误差上界。
+   * @param eps_boundary 三维边界每个坐标轴上的认证误差上界。
    * @param eps_resource 资源认证误差上界。
    * @return 可由协调端直接使用的有界 sketch。
    */
@@ -75,10 +75,15 @@ public:
   ExactWitness buildExactWitness(int plan_id) const;
 
   /**
-   * @brief 计算指定计划的平均边界宽度。
+   * @brief 计算指定计划的平均三维边界尺寸。
    *
    * @param plan_id 计划编号。
-   * @return 预测时域内平均边界宽度。
+   * @return 预测时域内平均包围盒对角线长度。
+   */
+  double boundarySizeForPlan(int plan_id) const;
+
+  /**
+   * @brief 兼容旧接口，等价于 boundarySizeForPlan。
    */
   double boundaryWidthForPlan(int plan_id) const;
 

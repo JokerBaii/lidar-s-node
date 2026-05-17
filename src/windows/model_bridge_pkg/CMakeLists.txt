@@ -18,6 +18,7 @@ find_package(robot_interfaces REQUIRED)
 add_executable(model_bridge_node
   src/model_bridge_node.cpp
   src/cloud_serializer.cpp
+  src/msmp_packet.cpp
   src/tcp_sender.cpp
   src/websocket_sender.cpp
 )
@@ -72,6 +73,7 @@ if(BUILD_TESTING)
   ament_add_gtest(test_cloud_serializer
     test/test_cloud_serializer.cpp
     src/cloud_serializer.cpp
+    src/msmp_packet.cpp
   )
   target_include_directories(test_cloud_serializer PRIVATE
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -80,6 +82,23 @@ if(BUILD_TESTING)
     sensor_msgs
     robot_interfaces
   )
+
+  ament_add_gtest(test_msmp_packet
+    test/test_msmp_packet.cpp
+    src/cloud_serializer.cpp
+    src/msmp_packet.cpp
+    src/tcp_sender.cpp
+  )
+  target_include_directories(test_msmp_packet PRIVATE
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  )
+  ament_target_dependencies(test_msmp_packet
+    sensor_msgs
+    robot_interfaces
+  )
+  if(WIN32)
+    target_link_libraries(test_msmp_packet ws2_32)
+  endif()
 
   ament_lint_auto_find_test_dependencies()
 endif()
