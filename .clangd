@@ -1,2 +1,7 @@
 CompileFlags:
   CompilationDatabase: build
+---
+If:
+  PathMatch: tools/manual_extrinsic_tuner/.*
+CompileFlags:
+  Add: [-std=c++17, -I/usr/include/opencv4]
