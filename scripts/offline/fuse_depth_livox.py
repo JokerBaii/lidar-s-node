@@ -18,17 +18,21 @@ import json
 import math
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Iterable
+from typing import Any, Iterable
 
 import numpy as np
 
 
 ASTRA_HFOV_DEG = 58.4
 ASTRA_VFOV_DEG = 45.5
+
+# Mainline defaults keep repeatable output names for comparing alignment changes.
 MAINLINE_COORDINATE_PROFILE = "camera_optical_to_livox_y_right"
 MAINLINE_VOXEL_SIZE = 0.08
 DEFAULT_OUTPUT_PREFIX = "data/fused/depth_livox_fused_y_right"
 NN_WITHIN_THRESHOLD_M = 0.10
+
+PcdHeader = dict[str, list[str] | str | int]
 
 
 @dataclass
@@ -63,7 +67,25 @@ class FusionInputs:
     camera_optical: np.ndarray
     lidar_raw: np.ndarray
     lidar_filtered: np.ndarray
-    pcd_header: dict[str, object]
+    pcd_header: PcdHeader
+
+
+@dataclass
+class VoxelAccumulator:
+    lidar_sum: np.ndarray
+    lidar_count: int
+    camera_sum: np.ndarray
+    camera_count: int
+
+
+@dataclass
+class FusionRunResult:
+    report: dict[str, Any]
+    output: str
+    icp_enabled: bool
+    median_nn_distance_m: float | None
+    p90_nn_distance_m: float | None
+    within_10cm_percent: float | None
 
 
 def parse_args() -> argparse.Namespace:
@@ -193,6 +215,10 @@ def fit_intrinsics_from_depth_ply(depth_m: np.ndarray, ply_path: Path) -> Intrin
         return None
 
     ply_xyz = load_ascii_ply_xyz(ply_path)
+
+    # The paired depth PLY is expected to store valid depth pixels in image
+    # scan order. When that order matches, x/z and y/z give a direct least
+    # squares fit for the pinhole intrinsics.
     valid_v, valid_u = np.nonzero(depth_m > 0.0)
     valid_z = depth_m[valid_v, valid_u]
     if ply_xyz.shape[0] != valid_z.shape[0]:
@@ -271,8 +297,8 @@ def pcd_field_dtype(field_type: str, size: int) -> np.dtype:
     raise ValueError(f"Unsupported PCD field type/size: {field_type}{size}")
 
 
-def parse_pcd_header(header_text: str) -> dict[str, list[str] | str | int]:
-    header: dict[str, list[str] | str | int] = {}
+def parse_pcd_header(header_text: str) -> PcdHeader:
+    header: PcdHeader = {}
     for line in header_text.splitlines():
         line = line.strip()
         if not line or line.startswith("#"):
@@ -289,7 +315,34 @@ def parse_pcd_header(header_text: str) -> dict[str, list[str] | str | int]:
     return header
 
 
-def load_pcd_xyz(path: Path) -> tuple[np.ndarray, np.ndarray | None, dict[str, object]]:
+def pcd_header_list(header: PcdHeader, key: str) -> list[str]:
+    value = header.get(key)
+    if isinstance(value, list):
+        return value
+    if value is None:
+        return []
+    raise ValueError(f"PCD header {key} must be a list of values")
+
+
+def pcd_header_int(header: PcdHeader, key: str, default: int = 0) -> int:
+    value = header.get(key)
+    if isinstance(value, int):
+        return value
+    if value is None:
+        return default
+    raise ValueError(f"PCD header {key} must be an integer")
+
+
+def pcd_header_data_mode(header: PcdHeader) -> str:
+    value = header.get("DATA")
+    if isinstance(value, str):
+        return value
+    if value is None:
+        return ""
+    raise ValueError("PCD header DATA must be a string")
+
+
+def load_pcd_xyz(path: Path) -> tuple[np.ndarray, np.ndarray | None, PcdHeader]:
     raw = path.read_bytes()
     data_index = raw.find(b"DATA ")
     if data_index < 0:
@@ -302,18 +355,23 @@ def load_pcd_xyz(path: Path) -> tuple[np.ndarray, np.ndarray | None, dict[str, o
     header = parse_pcd_header(header_text)
     payload = raw[payload_index + 1 :]
 
-    fields = list(header.get("FIELDS", []))
-    sizes = [int(v) for v in header.get("SIZE", [])]
-    types = list(header.get("TYPE", []))
-    counts = [int(v) for v in header.get("COUNT", [])] if "COUNT" in header else [1] * len(fields)
-    points = int(header.get("POINTS", header.get("WIDTH", 0)))
-    data = str(header.get("DATA", ""))
+    fields = pcd_header_list(header, "FIELDS")
+    sizes = [int(v) for v in pcd_header_list(header, "SIZE")]
+    types = pcd_header_list(header, "TYPE")
+    count_values = pcd_header_list(header, "COUNT")
+    counts = [int(v) for v in count_values] if count_values else [1] * len(fields)
+    points = pcd_header_int(header, "POINTS", pcd_header_int(header, "WIDTH"))
+    data = pcd_header_data_mode(header)
 
     if not {"x", "y", "z"}.issubset(fields):
         raise ValueError(f"{path} must contain x/y/z fields")
     if len(fields) != len(sizes) or len(fields) != len(types) or len(fields) != len(counts):
         raise ValueError(f"{path} has inconsistent FIELDS/SIZE/TYPE/COUNT headers")
+    if any(count <= 0 for count in counts):
+        raise ValueError(f"{path} has non-positive COUNT values")
 
+    # Build a structured dtype from the PCD header so binary PCD files can be
+    # loaded without assuming a fixed field order.
     dtype_fields = []
     for field, size, field_type, count in zip(fields, sizes, types, counts):
         dtype = pcd_field_dtype(field_type, size)
@@ -327,8 +385,19 @@ def load_pcd_xyz(path: Path) -> tuple[np.ndarray, np.ndarray | None, dict[str, o
         structured = np.frombuffer(payload, dtype=structured_dtype, count=points)
     elif data == "ascii":
         text = payload.decode("ascii", errors="replace").strip()
+        if not text:
+            if points == 0:
+                return np.empty((0, 3), dtype=np.float64), None, header
+            raise ValueError(f"{path} DATA ascii has no point rows")
         table = np.loadtxt(text.splitlines(), dtype=np.float64)
         table = np.atleast_2d(table)
+        expected_columns = sum(counts)
+        if table.shape[1] != expected_columns:
+            raise ValueError(
+                f"{path} has {table.shape[1]} data columns, expected {expected_columns}"
+            )
+        if points and table.shape[0] != points:
+            raise ValueError(f"{path} point count mismatch: header={points}, data={table.shape[0]}")
         columns = {}
         start = 0
         for field, count in zip(fields, counts):
@@ -383,6 +452,9 @@ def transform_camera_to_lidar(points: np.ndarray, args: argparse.Namespace) -> n
     profile_r = coordinate_profile_matrix(args.coordinate_profile)
     extrinsic_r = rotation_matrix_from_rpy(args.roll, args.pitch, args.yaw)
     translation = np.array([args.tx, args.ty, args.tz], dtype=np.float64)
+
+    # Apply the coarse frame convention first, then the small user-tuned
+    # extrinsic rotation/translation.
     rotated = points @ profile_r.T
     return rotated @ extrinsic_r.T + translation
 
@@ -432,7 +504,16 @@ def run_icp(
     max_correspondence: float,
     max_iterations: int,
     min_correspondences: int,
-) -> tuple[np.ndarray, np.ndarray, dict[str, object]]:
+) -> tuple[np.ndarray, np.ndarray, dict[str, Any]]:
+    if voxel_size <= 0.0:
+        raise ValueError("--auto-icp-voxel-size must be positive")
+    if max_correspondence <= 0.0:
+        raise ValueError("--auto-icp-max-correspondence must be positive")
+    if max_iterations <= 0:
+        raise ValueError("--auto-icp-iterations must be positive")
+    if min_correspondences <= 0:
+        raise ValueError("--auto-icp-min-correspondences must be positive")
+
     try:
         from scipy.spatial import cKDTree
     except ImportError as exc:
@@ -499,27 +580,30 @@ def voxel_fuse(
 ) -> tuple[np.ndarray, np.ndarray, FusionStats]:
     if voxel_size <= 0.0:
         raise ValueError("voxel_size must be positive")
+    if camera_weight < 0.0:
+        raise ValueError("camera_weight must be non-negative")
 
-    voxels: dict[tuple[int, int, int], list[object]] = {}
+    voxels: dict[tuple[int, int, int], VoxelAccumulator] = {}
 
     def add_points(points: np.ndarray, source: str) -> None:
         keys = np.floor(points / voxel_size).astype(np.int64)
         for key_array, point in zip(keys, points):
             key = tuple(int(v) for v in key_array)
             if key not in voxels:
-                voxels[key] = [
-                    np.zeros(3, dtype=np.float64),
-                    0,
-                    np.zeros(3, dtype=np.float64),
-                    0,
-                ]
+                # Per-voxel payload: lidar sum/count followed by camera sum/count.
+                voxels[key] = VoxelAccumulator(
+                    lidar_sum=np.zeros(3, dtype=np.float64),
+                    lidar_count=0,
+                    camera_sum=np.zeros(3, dtype=np.float64),
+                    camera_count=0,
+                )
             entry = voxels[key]
             if source == "lidar":
-                entry[0] = entry[0] + point
-                entry[1] = int(entry[1]) + 1
+                entry.lidar_sum += point
+                entry.lidar_count += 1
             else:
-                entry[2] = entry[2] + point
-                entry[3] = int(entry[3]) + 1
+                entry.camera_sum += point
+                entry.camera_count += 1
 
     add_points(lidar_points, "lidar")
     add_points(camera_points, "camera")
@@ -530,25 +614,23 @@ def voxel_fuse(
     lidar_only = 0
     camera_only = 0
 
-    for lidar_sum, lidar_count, camera_sum, camera_count in voxels.values():
-        lidar_count = int(lidar_count)
-        camera_count = int(camera_count)
-        has_lidar = lidar_count >= lidar_min_points
-        has_camera = camera_count >= camera_min_points
+    for entry in voxels.values():
+        has_lidar = entry.lidar_count >= lidar_min_points
+        has_camera = entry.camera_count >= camera_min_points
         if not has_lidar and not has_camera:
             continue
 
         if has_lidar and has_camera:
-            weight_sum = lidar_count + camera_weight * camera_count
-            centroid = (lidar_sum + camera_weight * camera_sum) / weight_sum
+            weight_sum = entry.lidar_count + camera_weight * entry.camera_count
+            centroid = (entry.lidar_sum + camera_weight * entry.camera_sum) / weight_sum
             color = (60, 210, 110)
             shared += 1
         elif has_lidar:
-            centroid = lidar_sum / lidar_count
+            centroid = entry.lidar_sum / entry.lidar_count
             color = (245, 145, 45)
             lidar_only += 1
         else:
-            centroid = camera_sum / camera_count
+            centroid = entry.camera_sum / entry.camera_count
             color = (70, 135, 255)
             camera_only += 1
 
@@ -611,7 +693,7 @@ def crop_lidar_to_camera_roi(
     lidar_points: np.ndarray,
     camera_points_pre_icp: np.ndarray,
     margin_m: float,
-) -> tuple[np.ndarray, dict[str, object]]:
+) -> tuple[np.ndarray, dict[str, Any]]:
     if margin_m < 0.0:
         raise ValueError("--icp-roi-margin-m must be non-negative")
 
@@ -649,7 +731,7 @@ def nearest_neighbor_metrics(
     source_points: np.ndarray,
     target_points: np.ndarray,
     threshold_m: float = NN_WITHIN_THRESHOLD_M,
-) -> dict[str, object]:
+) -> dict[str, Any]:
     report = {
         "median_nn_distance_m": None,
         "p90_nn_distance_m": None,
@@ -688,6 +770,8 @@ def load_fusion_inputs(args: argparse.Namespace) -> FusionInputs:
     depth_raw = np.load(depth_path)
     if depth_raw.ndim != 2:
         raise ValueError(f"{depth_path} must be a 2D depth image; got shape {depth_raw.shape}")
+
+    # Keep the original integer image for statistics, but do all geometry in meters.
     depth_m = depth_raw.astype(np.float64) * args.depth_scale
 
     intrinsics = fit_intrinsics_from_depth_ply(depth_m, ply_path)
@@ -719,17 +803,20 @@ def load_fusion_inputs(args: argparse.Namespace) -> FusionInputs:
     )
 
 
-def run_fusion(args: argparse.Namespace, inputs: FusionInputs) -> dict[str, object]:
+def run_fusion(args: argparse.Namespace, inputs: FusionInputs) -> FusionRunResult:
     output_path = Path(args.output)
     stats_path = Path(args.stats_output)
     camera_lidar_frame = transform_camera_to_lidar(inputs.camera_optical, args)
+
+    # ICP and nearest-neighbor metrics are evaluated against the local LiDAR ROI
+    # around the transformed camera cloud, not the entire long-range scan.
     lidar_roi, roi_report = crop_lidar_to_camera_roi(
         inputs.lidar_filtered,
         camera_lidar_frame,
         margin_m=args.icp_roi_margin_m,
     )
 
-    icp_report: dict[str, object] = {"enabled": False}
+    icp_report: dict[str, Any] = {"enabled": False}
     if args.auto_icp:
         icp_rotation, icp_translation, icp_report = run_icp(
             camera_lidar_frame,
@@ -830,7 +917,14 @@ def run_fusion(args: argparse.Namespace, inputs: FusionInputs) -> dict[str, obje
         f"within_10cm={nn_report['within_10cm_percent']} "
         f"target_roi_points={nn_report['target_points']}"
     )
-    return report
+    return FusionRunResult(
+        report=report,
+        output=str(output_path),
+        icp_enabled=bool(icp_report["enabled"]),
+        median_nn_distance_m=nn_report["median_nn_distance_m"],
+        p90_nn_distance_m=nn_report["p90_nn_distance_m"],
+        within_10cm_percent=nn_report["within_10cm_percent"],
+    )
 
 
 def batch_path(prefix: Path, suffix: str) -> Path:
@@ -853,21 +947,18 @@ def mainline_batch_args(args: argparse.Namespace, auto_icp: bool) -> argparse.Na
 
 
 def run_mainline_batch(args: argparse.Namespace, inputs: FusionInputs) -> None:
-    reports = []
+    results: list[FusionRunResult] = []
     for auto_icp in (False, True):
         print(f"mainline batch ICP={auto_icp}")
-        reports.append(run_fusion(mainline_batch_args(args, auto_icp), inputs))
+        results.append(run_fusion(mainline_batch_args(args, auto_icp), inputs))
 
     print("mainline batch summary")
-    for report in reports:
-        icp_enabled = report["transform"]["auto_icp"]["enabled"]
-        output = report["outputs"]["fused_ply"]
-        metrics = report["nearest_neighbor"]
+    for result in results:
         print(
-            f"ICP={icp_enabled} output={output} "
-            f"median_nn={metrics['median_nn_distance_m']} "
-            f"p90_nn={metrics['p90_nn_distance_m']} "
-            f"within_10cm={metrics['within_10cm_percent']}"
+            f"ICP={result.icp_enabled} output={result.output} "
+            f"median_nn={result.median_nn_distance_m} "
+            f"p90_nn={result.p90_nn_distance_m} "
+            f"within_10cm={result.within_10cm_percent}"
         )
 
 

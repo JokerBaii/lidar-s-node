@@ -6,17 +6,21 @@ from __future__ import annotations
 import argparse
 import math
 from pathlib import Path
-from typing import Iterable
+from typing import Any, Iterable, Tuple
 
 import rclpy
 from rclpy.node import Node
 from sensor_msgs.msg import PointCloud2
 from sensor_msgs_py import point_cloud2
 
+LivoxCustomMsg = None
 try:
     from livox_ros_driver2.msg import CustomMsg as LivoxCustomMsg
 except ImportError:  # Allows PointCloud2 capture in workspaces without livox_ros_driver2.
-    LivoxCustomMsg = None
+    pass
+
+
+Point = Tuple[float, float, float, float]
 
 
 def parse_args() -> argparse.Namespace:
@@ -56,7 +60,7 @@ def output_path(args: argparse.Namespace, sec: int, nanosec: int) -> Path:
     return Path(args.output_dir) / f"{args.prefix}_{stamp_text(sec, nanosec)}.pcd"
 
 
-def write_ascii_pcd(path: Path, points: Iterable[tuple[float, float, float, float]]) -> int:
+def write_ascii_pcd(path: Path, points: Iterable[Point]) -> int:
     point_list = list(points)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8") as out:
@@ -103,7 +107,7 @@ def write_metadata(
         out.write("fields=x y z intensity\n")
 
 
-def livox_points(msg) -> Iterable[tuple[float, float, float, float]]:
+def livox_points(msg) -> Iterable[Point]:
     for point in msg.points:
         x = float(point.x)
         y = float(point.y)
@@ -112,20 +116,28 @@ def livox_points(msg) -> Iterable[tuple[float, float, float, float]]:
             yield x, y, z, float(point.reflectivity)
 
 
-def pointcloud2_points(msg: PointCloud2) -> Iterable[tuple[float, float, float, float]]:
+def pointcloud2_points(msg: PointCloud2) -> Iterable[Point]:
     field_names = {field.name for field in msg.fields}
     requested = ["x", "y", "z"]
     has_intensity = "intensity" in field_names
     if has_intensity:
         requested.append("intensity")
-    array = point_cloud2.read_points(msg, field_names=requested, skip_nans=True)
-    names = array.dtype.names
-    for row in array:
+    rows: Any = point_cloud2.read_points(msg, field_names=requested, skip_nans=True)
+    # ROS 2 distributions differ here: newer sensor_msgs_py returns a
+    # structured numpy array, while older versions may return tuple-like rows.
+    names = getattr(getattr(rows, "dtype", None), "names", None)
+    for row_any in rows:
+        row: Any = row_any
         if names:
             x = float(row["x"])
             y = float(row["y"])
             z = float(row["z"])
             intensity = float(row["intensity"]) if has_intensity else 0.0
+        elif hasattr(row, "_fields"):
+            x = float(row.x)
+            y = float(row.y)
+            z = float(row.z)
+            intensity = float(row.intensity) if has_intensity else 0.0
         else:
             x = float(row[0])
             y = float(row[1])

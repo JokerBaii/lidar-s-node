@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
@@ -19,6 +20,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -1514,6 +1516,18 @@ private:
     const cv::Matx33d r_manual = rotationMatrixFromRpy(pose_.roll, pose_.pitch, pose_.yaw);
     const cv::Matx33d r_final = r_manual * cameraOpticalToLivoxYRight();
     const cv::Vec3d t = translationVector(pose_);
+
+    const std::filesystem::path output_path(cfg_.output_yaml);
+    const auto output_parent = output_path.parent_path();
+    if (!output_parent.empty()) {
+      std::error_code ec;
+      std::filesystem::create_directories(output_parent, ec);
+      if (ec) {
+        status_ = "Save failed: cannot create " + output_parent.string() + ": " + ec.message();
+        dirty_ = true;
+        return;
+      }
+    }
 
     std::ofstream out(cfg_.output_yaml);
     if (!out) {

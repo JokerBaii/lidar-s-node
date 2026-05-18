@@ -4,7 +4,7 @@
 #include <mutex>
 #include <string>
 
-#include "depth_camera_pkg/types.hpp"
+#include "types.hpp"
 #include "geometry_msgs/msg/transform_stamped.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "sensor_msgs/msg/camera_info.hpp"
