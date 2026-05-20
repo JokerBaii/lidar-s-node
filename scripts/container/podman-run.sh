@@ -49,28 +49,33 @@ if [[ "${ENABLE_X11:-auto}" != "false" && -n "${DISPLAY:-}" && -d /tmp/.X11-unix
 fi
 
 case "$ROLE" in
-  fedora|ubuntu)
+  sensors|mapping)
     exec podman run \
       "${common_args[@]}" \
       "${x11_args[@]}" \
       --privileged \
       -v /dev:/dev \
       -e "LAUNCH_LIVOX=${LAUNCH_LIVOX:-true}" \
-      -e "LAUNCH_FASTLIO=${LAUNCH_FASTLIO:-true}" \
-      -e "FASTLIO_RVIZ=${FASTLIO_RVIZ:-false}" \
+      -e "LAUNCH_FASTLIVO=${LAUNCH_FASTLIVO:-true}" \
+      -e "LAUNCH_MODEL_BRIDGE=${LAUNCH_MODEL_BRIDGE:-true}" \
+      -e "FASTLIVO_PARAMS_FILE=${FASTLIVO_PARAMS_FILE:-}" \
+      -e "FASTLIVO_CAMERA_PARAMS_FILE=${FASTLIVO_CAMERA_PARAMS_FILE:-}" \
+      -e "FASTLIVO_USE_RVIZ=${FASTLIVO_USE_RVIZ:-false}" \
       "$IMAGE"
     ;;
-  windows|all|shell|bash)
+  bridge|all|shell|bash)
     exec podman run \
       "${common_args[@]}" \
       "${x11_args[@]}" \
       -e "LAUNCH_LIVOX=${LAUNCH_LIVOX:-false}" \
-      -e "LAUNCH_FASTLIO=${LAUNCH_FASTLIO:-false}" \
-      -e "FASTLIO_RVIZ=${FASTLIO_RVIZ:-false}" \
+      -e "LAUNCH_FASTLIVO=${LAUNCH_FASTLIVO:-false}" \
+      -e "FASTLIVO_PARAMS_FILE=${FASTLIVO_PARAMS_FILE:-}" \
+      -e "FASTLIVO_CAMERA_PARAMS_FILE=${FASTLIVO_CAMERA_PARAMS_FILE:-}" \
+      -e "FASTLIVO_USE_RVIZ=${FASTLIVO_USE_RVIZ:-false}" \
       "$IMAGE"
     ;;
   *)
-    echo "Usage: $0 [fedora|ubuntu|windows|all|shell]" >&2
+    echo "Usage: $0 [sensors|mapping|bridge|all|shell]" >&2
     exit 2
     ;;
 esac

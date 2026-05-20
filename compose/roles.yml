@@ -1,5 +1,5 @@
 services:
-  fedora:
+  sensors:
     image: multi-sensor-mapping:humble
     build:
       context: ..
@@ -11,7 +11,7 @@ services:
     security_opt:
       - label=disable
     environment:
-      ROLE: fedora
+      ROLE: sensors
       ROS_DOMAIN_ID: ${ROS_DOMAIN_ID:-10}
       RMW_IMPLEMENTATION: ${RMW_IMPLEMENTATION:-rmw_fastrtps_cpp}
       ROS_LOCALHOST_ONLY: ${ROS_LOCALHOST_ONLY:-0}
@@ -25,7 +25,7 @@ services:
       - /dev:/dev
       - /tmp/.X11-unix:/tmp/.X11-unix:ro
 
-  ubuntu:
+  mapping:
     image: multi-sensor-mapping:humble
     build:
       context: ..
@@ -37,13 +37,16 @@ services:
     security_opt:
       - label=disable
     environment:
-      ROLE: ubuntu
+      ROLE: mapping
       ROS_DOMAIN_ID: ${ROS_DOMAIN_ID:-10}
       RMW_IMPLEMENTATION: ${RMW_IMPLEMENTATION:-rmw_fastrtps_cpp}
       ROS_LOCALHOST_ONLY: ${ROS_LOCALHOST_ONLY:-0}
       LAUNCH_LIVOX: ${LAUNCH_LIVOX:-true}
-      LAUNCH_FASTLIO: ${LAUNCH_FASTLIO:-true}
-      FASTLIO_RVIZ: ${FASTLIO_RVIZ:-false}
+      LAUNCH_FASTLIVO: ${LAUNCH_FASTLIVO:-true}
+      LAUNCH_MODEL_BRIDGE: ${LAUNCH_MODEL_BRIDGE:-true}
+      FASTLIVO_PARAMS_FILE: ${FASTLIVO_PARAMS_FILE:-}
+      FASTLIVO_CAMERA_PARAMS_FILE: ${FASTLIVO_CAMERA_PARAMS_FILE:-}
+      FASTLIVO_USE_RVIZ: ${FASTLIVO_USE_RVIZ:-false}
       DISPLAY: ${DISPLAY}
       XAUTHORITY: ""
       QT_QPA_PLATFORM: xcb
@@ -54,7 +57,7 @@ services:
       - /dev:/dev
       - /tmp/.X11-unix:/tmp/.X11-unix:ro
 
-  windows:
+  bridge:
     image: multi-sensor-mapping:humble
     build:
       context: ..
@@ -65,7 +68,7 @@ services:
     security_opt:
       - label=disable
     environment:
-      ROLE: windows
+      ROLE: bridge
       ROS_DOMAIN_ID: ${ROS_DOMAIN_ID:-10}
       RMW_IMPLEMENTATION: ${RMW_IMPLEMENTATION:-rmw_fastrtps_cpp}
       ROS_LOCALHOST_ONLY: ${ROS_LOCALHOST_ONLY:-0}

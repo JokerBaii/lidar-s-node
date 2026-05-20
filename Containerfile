@@ -19,6 +19,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libaprutil1-dev \
     libboost-all-dev \
     libeigen3-dev \
+    libfmt-dev \
     libomp-dev \
     libpcap-dev \
     libpcl-dev \
@@ -44,7 +45,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ros-humble-sensor-msgs \
     ros-humble-std-msgs \
     ros-humble-std-srvs \
+    ros-humble-sophus \
     ros-humble-tf2 \
+    ros-humble-tf2-geometry-msgs \
     ros-humble-tf2-ros \
     ros-humble-tf2-sensor-msgs \
     ros-humble-visualization-msgs \
@@ -61,7 +64,7 @@ WORKDIR ${WS_DIR}
 COPY . ${WS_DIR}
 
 RUN find scripts container -type f -name "*.sh" -exec chmod +x {} \; \
-  && ./scripts/compile/container.sh \
+  && ./scripts/compile/all.sh \
   && rm -rf build log .cache
 
 ENV ROS_DOMAIN_ID=10
@@ -69,8 +72,11 @@ ENV RMW_IMPLEMENTATION=rmw_fastrtps_cpp
 ENV ROS_LOCALHOST_ONLY=0
 ENV ROLE=shell
 ENV LAUNCH_LIVOX=true
-ENV LAUNCH_FASTLIO=true
-ENV FASTLIO_RVIZ=false
+ENV LAUNCH_FASTLIVO=true
+ENV LAUNCH_MODEL_BRIDGE=true
+ENV FASTLIVO_PARAMS_FILE=
+ENV FASTLIVO_CAMERA_PARAMS_FILE=
+ENV FASTLIVO_USE_RVIZ=false
 
 ENTRYPOINT ["/workspace/multi_sensor_mapping_ws/container/entrypoint.sh"]
 CMD []

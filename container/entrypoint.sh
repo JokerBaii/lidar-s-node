@@ -17,33 +17,38 @@ if [[ $# -gt 0 ]]; then
 fi
 
 case "${ROLE:-shell}" in
-  fedora)
+  sensors)
     exec ros2 launch sensor_bringup sensor_bringup.launch.py \
       use_sim_time:="${USE_SIM_TIME:-false}"
     ;;
-  ubuntu)
-    exec ros2 launch mapping_bringup ubuntu_mapping.launch.py \
+  mapping)
+    exec ros2 launch mapping_bringup mapping.launch.py \
       launch_livox:="${LAUNCH_LIVOX:-true}" \
-      launch_fastlio:="${LAUNCH_FASTLIO:-true}" \
-      fastlio_rviz:="${FASTLIO_RVIZ:-false}" \
+      launch_fastlivo:="${LAUNCH_FASTLIVO:-true}" \
+      launch_model_bridge:="${LAUNCH_MODEL_BRIDGE:-true}" \
+      fastlivo_params_file:="${FASTLIVO_PARAMS_FILE:-}" \
+      fastlivo_camera_params_file:="${FASTLIVO_CAMERA_PARAMS_FILE:-}" \
+      fastlivo_use_rviz:="${FASTLIVO_USE_RVIZ:-false}" \
       use_sim_time:="${USE_SIM_TIME:-false}"
     ;;
-  windows)
+  bridge)
     exec ros2 launch model_bridge_pkg model_bridge.launch.py \
       use_sim_time:="${USE_SIM_TIME:-false}"
     ;;
   all)
     exec ros2 launch mapping_bringup all_in_one.launch.py \
       launch_livox:="${LAUNCH_LIVOX:-false}" \
-      launch_fastlio:="${LAUNCH_FASTLIO:-false}" \
-      fastlio_rviz:="${FASTLIO_RVIZ:-false}" \
+      launch_fastlivo:="${LAUNCH_FASTLIVO:-false}" \
+      fastlivo_params_file:="${FASTLIVO_PARAMS_FILE:-}" \
+      fastlivo_camera_params_file:="${FASTLIVO_CAMERA_PARAMS_FILE:-}" \
+      fastlivo_use_rviz:="${FASTLIVO_USE_RVIZ:-false}" \
       use_sim_time:="${USE_SIM_TIME:-false}"
     ;;
   shell|bash)
     exec bash
     ;;
   *)
-    echo "Unknown ROLE='${ROLE}'. Use fedora, ubuntu, windows, all, or shell." >&2
+    echo "Unknown ROLE='${ROLE}'. Use sensors, mapping, bridge, all, or shell." >&2
     exit 2
     ;;
 esac

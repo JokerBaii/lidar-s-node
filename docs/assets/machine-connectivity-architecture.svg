@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1180" height="560" viewBox="0 0 1180 560" role="img" aria-labelledby="title desc">
+  <title id="title">本地主链路部署架构图</title>
+  <desc id="desc">Ubuntu 本地完成 FAST-LIVO2、点云预处理、结构感知融合和建模发送，可选接入深度相机输入。</desc>
+  <defs>
+    <marker id="arrow" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto" markerUnits="strokeWidth">
+      <path d="M2,2 L10,6 L2,10 Z" fill="#2f5f8f"/>
+    </marker>
+    <filter id="shadow" x="-12%" y="-12%" width="124%" height="124%">
+      <feDropShadow dx="0" dy="4" stdDeviation="5" flood-color="#000000" flood-opacity="0.14"/>
+    </filter>
+    <style>
+      .bg { fill: #f7fafc; }
+      .panel { fill: #ffffff; stroke: #9fb3c8; stroke-width: 2; filter: url(#shadow); }
+      .main { stroke: #805ad5; }
+      .optional { fill: #e6fffa; stroke: #319795; stroke-width: 1.5; }
+      .output { fill: #fffaf0; stroke: #dd6b20; stroke-width: 1.5; }
+      .item { fill: #edf2f7; stroke: #cbd5e0; stroke-width: 1.3; }
+      .contract { fill: #fefcbf; stroke: #d69e2e; stroke-width: 1.4; }
+      .title { font: 700 22px sans-serif; fill: #1a202c; }
+      .subtitle { font: 500 14px sans-serif; fill: #4a5568; }
+      .item-title { font: 700 14px sans-serif; fill: #1a202c; }
+      .item-text { font: 500 12px sans-serif; fill: #4a5568; }
+      .lane { stroke: #2f5f8f; stroke-width: 3; fill: none; marker-end: url(#arrow); }
+      .lane-soft { stroke: #718096; stroke-width: 2; fill: none; stroke-dasharray: 8 6; marker-end: url(#arrow); }
+      .label { font: 700 13px sans-serif; fill: #234e73; }
+      .small { font: 500 12px sans-serif; fill: #4a5568; }
+    </style>
+  </defs>
+
+  <rect class="bg" x="0" y="0" width="1180" height="560"/>
+  <text class="title" x="590" y="36" text-anchor="middle">本地主链路部署架构图</text>
+  <text class="subtitle" x="590" y="60" text-anchor="middle">默认在 Ubuntu 本机完成处理；只把兼容建模点云发送给建模程序</text>
+
+  <rect class="optional" x="45" y="110" width="260" height="145" rx="14"/>
+  <text class="title" x="175" y="144" text-anchor="middle">可选相机输入</text>
+  <text class="subtitle" x="175" y="168" text-anchor="middle">深度图 / CameraInfo / TF</text>
+  <rect class="item" x="75" y="190" width="200" height="44" rx="8"/>
+  <text class="item-title" x="175" y="209" text-anchor="middle">depth_camera_pkg</text>
+  <text class="item-text" x="175" y="226" text-anchor="middle">/depth_camera/points</text>
+
+  <rect class="panel main" x="360" y="92" width="460" height="385" rx="16"/>
+  <text class="title" x="590" y="126" text-anchor="middle">Ubuntu 本地主链路</text>
+  <text class="subtitle" x="590" y="150" text-anchor="middle">Livox、FAST-LIVO2、预处理、融合、系统管理</text>
+
+  <rect class="item" x="405" y="178" width="370" height="48" rx="8"/>
+  <text class="item-title" x="590" y="198" text-anchor="middle">livox_ros_driver2 + fast_livo</text>
+  <text class="item-text" x="590" y="216" text-anchor="middle">/livox/lidar + /livox/imu -> /cloud_registered</text>
+
+  <rect class="item" x="405" y="244" width="370" height="48" rx="8"/>
+  <text class="item-title" x="590" y="264" text-anchor="middle">fast_livo_bridge_node</text>
+  <text class="item-text" x="590" y="282" text-anchor="middle">字段保留式预处理 -> /fusion/cloud</text>
+
+  <rect class="item" x="405" y="310" width="370" height="56" rx="8"/>
+  <text class="item-title" x="590" y="332" text-anchor="middle">cloud_fusion_node</text>
+  <text class="item-text" x="590" y="350" text-anchor="middle">structure_aware 几何融合 + BWM 风险门控</text>
+
+  <rect class="contract" x="405" y="386" width="370" height="50" rx="8"/>
+  <text class="item-title" x="590" y="407" text-anchor="middle">建模输出合同</text>
+  <text class="item-text" x="590" y="425" text-anchor="middle">/fusion/cloud/fused 与 /model/cloud 仅承诺 XYZ / XYZRGB</text>
+
+  <rect class="output" x="875" y="150" width="260" height="185" rx="14"/>
+  <text class="title" x="1005" y="184" text-anchor="middle">建模程序</text>
+  <text class="subtitle" x="1005" y="208" text-anchor="middle">本机或远端均可</text>
+  <rect class="item" x="905" y="230" width="200" height="44" rx="8"/>
+  <text class="item-title" x="1005" y="249" text-anchor="middle">model_bridge_pkg</text>
+  <text class="item-text" x="1005" y="266" text-anchor="middle">TCP / WebSocket / log</text>
+  <rect class="item" x="905" y="286" width="200" height="32" rx="8"/>
+  <text class="item-text" x="1005" y="307" text-anchor="middle">建模 / 可视化 / 导出</text>
+
+  <rect class="optional" x="45" y="315" width="260" height="105" rx="14"/>
+  <text class="item-title" x="175" y="348" text-anchor="middle">可选跨主机条件</text>
+  <text class="item-text" x="175" y="371" text-anchor="middle">ROS_DOMAIN_ID 一致</text>
+  <text class="item-text" x="175" y="392" text-anchor="middle">网络可达，TF 可连通</text>
+
+  <path class="lane-soft" d="M275 212 C325 212, 340 338, 405 338"/>
+  <text class="label" x="326" y="285" text-anchor="middle">optional</text>
+  <text class="small" x="326" y="304" text-anchor="middle">camera evidence</text>
+
+  <path class="lane" d="M775 411 C840 411, 842 252, 905 252"/>
+  <text class="label" x="842" y="329" text-anchor="middle">/model/cloud</text>
+  <text class="small" x="842" y="348" text-anchor="middle">XYZ / XYZRGB</text>
+
+  <path class="lane-soft" d="M590 178 L590 150"/>
+  <text class="label" x="720" y="171" text-anchor="middle">MID360 wired input</text>
+
+  <text class="small" x="590" y="520" text-anchor="middle">已移除历史 relay 旁路和归档建图入口</text>
+</svg>

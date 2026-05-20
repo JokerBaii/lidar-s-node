@@ -51,13 +51,13 @@ set -u
 cd "$WS_DIR"
 
 colcon build \
-  --base-paths src/fedora src/ubuntu src/windows \
+  --base-paths src/interfaces src/sensors src/mapping src/bridge src/third_party \
   --cmake-args -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 
 colcon test-result --delete-yes >/dev/null 2>&1 || true
 
 colcon test \
-  --base-paths src/fedora src/ubuntu src/windows \
+  --base-paths src/interfaces src/sensors src/mapping src/bridge src/third_party \
   --packages-select "${SELF_PACKAGES[@]}" \
   --event-handlers console_direct+
 

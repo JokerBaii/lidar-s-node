@@ -1,0 +1,5 @@
+sensor_bringup:
+  role: depth_camera_input
+  depth_camera:
+    enabled: true
+    params_file: depth_camera_pkg/config/camera_params.yaml
