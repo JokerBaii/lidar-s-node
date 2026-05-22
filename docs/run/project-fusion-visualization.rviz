@@ -1,0 +1,185 @@
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+    Property Tree Widget:
+      Expanded:
+        - /Global Options1
+        - /Status1
+        - /Project Fusion1
+      Splitter Ratio: 0.5
+  - Class: rviz_common/Views
+    Name: Views
+Visualization Manager:
+  Class: ""
+  Displays:
+    - Alpha: 0.35
+      Cell Size: 0.5
+      Class: rviz_default_plugins/Grid
+      Color: 80; 80; 80
+      Enabled: true
+      Line Style:
+        Line Width: 0.03
+        Value: Lines
+      Name: Grid
+      Plane: XY
+      Plane Cell Count: 24
+      Reference Frame: <Fixed Frame>
+      Value: true
+    - Class: rviz_default_plugins/TF
+      Enabled: true
+      Frame Timeout: 15
+      Name: TF
+      Show Arrows: true
+      Show Axes: true
+      Show Names: true
+      Value: true
+    - Class: rviz_common/Group
+      Displays:
+        - Alpha: 1
+          Autocompute Intensity Bounds: true
+          Axis: Z
+          Channel Name: intensity
+          Class: rviz_default_plugins/PointCloud2
+          Color Transformer: Intensity
+          Decay Time: 0.2
+          Enabled: false
+          Name: Raw Livox /livox/points
+          Position Transformer: XYZ
+          Queue Size: 5
+          Size (Pixels): 2
+          Size (m): 0.01
+          Style: Points
+          Topic:
+            Depth: 5
+            Durability Policy: Volatile
+            History Policy: Keep Last
+            Reliability Policy: Best Effort
+            Value: /livox/points
+          Use Fixed Frame: true
+          Value: false
+        - Alpha: 0.65
+          Class: rviz_default_plugins/PointCloud2
+          Color: 80; 180; 255
+          Color Transformer: FlatColor
+          Decay Time: 0.2
+          Enabled: false
+          Name: Depth Camera /depth_camera/points
+          Position Transformer: XYZ
+          Queue Size: 5
+          Size (Pixels): 2
+          Size (m): 0.01
+          Style: Points
+          Topic:
+            Depth: 5
+            Durability Policy: Volatile
+            History Policy: Keep Last
+            Reliability Policy: Best Effort
+            Value: /depth_camera/points
+          Use Fixed Frame: true
+          Value: false
+        - Alpha: 1
+          Class: rviz_default_plugins/PointCloud2
+          Color Transformer: RGB8
+          Decay Time: 0.5
+          Enabled: true
+          Name: Project LiDAR Input /fusion/cloud
+          Position Transformer: XYZ
+          Queue Size: 5
+          Size (Pixels): 2
+          Size (m): 0.01
+          Style: Points
+          Topic:
+            Depth: 5
+            Durability Policy: Volatile
+            History Policy: Keep Last
+            Reliability Policy: Best Effort
+            Value: /fusion/cloud
+          Use Fixed Frame: true
+          Value: true
+        - Alpha: 1
+          Class: rviz_default_plugins/PointCloud2
+          Color: 80; 255; 170
+          Color Transformer: FlatColor
+          Decay Time: 1
+          Enabled: true
+          Name: Project Fused /fusion/cloud/fused
+          Position Transformer: XYZ
+          Queue Size: 5
+          Size (Pixels): 3
+          Size (m): 0.015
+          Style: Points
+          Topic:
+            Depth: 5
+            Durability Policy: Volatile
+            History Policy: Keep Last
+            Reliability Policy: Best Effort
+            Value: /fusion/cloud/fused
+          Use Fixed Frame: true
+          Value: true
+        - Alpha: 1
+          Class: rviz_default_plugins/PointCloud2
+          Color Transformer: RGB8
+          Decay Time: 0
+          Enabled: true
+          Name: Accumulated Model /model/cloud/accumulated
+          Position Transformer: XYZ
+          Queue Size: 5
+          Size (Pixels): 2
+          Size (m): 0.01
+          Style: Points
+          Topic:
+            Depth: 5
+            Durability Policy: Volatile
+            History Policy: Keep Last
+            Reliability Policy: Reliable
+            Value: /model/cloud/accumulated
+          Use Fixed Frame: true
+          Value: true
+      Enabled: true
+      Name: Project Fusion
+    - Class: rviz_default_plugins/Image
+      Enabled: true
+      Name: Color Image /camera/color/image_raw
+      Normalize Range: true
+      Queue Size: 2
+      Topic:
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Best Effort
+        Value: /camera/color/image_raw
+      Value: true
+  Enabled: true
+  Global Options:
+    Background Color: 28; 28; 28
+    Fixed Frame: camera_init
+    Frame Rate: 30
+  Name: root
+  Tools:
+    - Class: rviz_default_plugins/MoveCamera
+    - Class: rviz_default_plugins/Select
+    - Class: rviz_default_plugins/FocusCamera
+    - Class: rviz_default_plugins/Measure
+    - Class: rviz_default_plugins/PublishPoint
+      Topic: /clicked_point
+  Transformation:
+    Current:
+      Class: rviz_default_plugins/TF
+  Value: true
+  Views:
+    Current:
+      Class: rviz_default_plugins/Orbit
+      Distance: 5
+      Focal Point:
+        X: 0
+        Y: 0
+        Z: 0
+      Name: Current View
+      Pitch: 0.55
+      Target Frame: camera_init
+      Value: Orbit (rviz)
+      Yaw: 2.95
+    Saved: ~
+Window Geometry:
+  Height: 900
+  Width: 1500

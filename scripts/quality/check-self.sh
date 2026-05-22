@@ -5,14 +5,8 @@ WS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 SELF_PACKAGES=(
   robot_interfaces
-  boundary_witness_mesh
   depth_camera_pkg
-  sensor_bringup
-  cloud_processing_pkg
-  cloud_fusion_pkg
-  system_manager_pkg
-  mapping_bringup
-  model_bridge_pkg
+  mapping_runtime_pkg
 )
 
 strip_workspace_prefixes() {
@@ -51,13 +45,13 @@ set -u
 cd "$WS_DIR"
 
 colcon build \
-  --base-paths src/interfaces src/sensors src/mapping src/bridge src/third_party \
+  --base-paths src/interfaces src/sensors src/mapping src/third_party \
   --cmake-args -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 
 colcon test-result --delete-yes >/dev/null 2>&1 || true
 
 colcon test \
-  --base-paths src/interfaces src/sensors src/mapping src/bridge src/third_party \
+  --base-paths src/interfaces src/sensors src/mapping src/third_party \
   --packages-select "${SELF_PACKAGES[@]}" \
   --event-handlers console_direct+
 

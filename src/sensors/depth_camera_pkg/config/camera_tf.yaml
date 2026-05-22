@@ -1,9 +1,0 @@
-camera_static_tf:
-  parent_frame: base_link
-  child_frame: camera_depth_frame
-  x: 0.0
-  y: 0.0
-  z: 0.0
-  roll: 0.0
-  pitch: 0.0
-  yaw: 0.0

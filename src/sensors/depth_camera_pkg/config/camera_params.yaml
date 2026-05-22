@@ -11,7 +11,6 @@ depth_camera:
     # Empty keeps the depth image frame_id. This node does not transform coordinates.
     output_frame_id: ""
 
-    camera_link_frame: camera_link
     depth_frame: camera_depth_frame
     color_frame: camera_color_frame
 

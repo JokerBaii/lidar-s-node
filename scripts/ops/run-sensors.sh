@@ -12,4 +12,4 @@ export ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-10}"
 export RMW_IMPLEMENTATION="${RMW_IMPLEMENTATION:-rmw_fastrtps_cpp}"
 export ROS_LOCALHOST_ONLY="${ROS_LOCALHOST_ONLY:-0}"
 
-exec ros2 launch sensor_bringup sensor_bringup.launch.py "$@"
+exec ros2 launch mapping_runtime_pkg depth_camera_input.launch.py "$@"

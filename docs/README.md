@@ -4,18 +4,14 @@
 
 ## 运行
 
-- [本地主链路部署](run/local-pipeline.md)：默认验收入口，覆盖 `/cloud_registered -> /model/cloud` 主路径。
-- [容器部署](run/container.md)：Podman/Docker 镜像、角色和 compose 使用。
+- [本地主链路部署](run/local-pipeline.md)：默认验收入口，覆盖 `/cloud_registered -> /model/mesh_preview` 主路径。
 - [雷达点云命令手册](run/lidar-commands.md)：MID360、FAST-LIVO2、录包、回放、RViz 和排障命令。
 
 ## 开发
 
-- [开发维护指南](dev/maintenance.md)：包边界、质量门禁和改动流程。
+- [开发维护指南](dev/maintenance.md)：包边界、质量门禁和常见改动流程。
+- [项目结构详图](dev/project-tree.md)：完整目录树（含第三方包展开）。
 
 ## 硬件
 
 - [深度摄像头信息](hardware/depth-camera.md)：Astra Pro Plus 参数和 ROS 2 接入建议。
-
-## 资产
-
-- [本地主链路架构图](assets/machine-connectivity-architecture.svg)

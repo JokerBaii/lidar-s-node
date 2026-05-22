@@ -11,7 +11,7 @@ fi
 usage() {
   cat <<EOF
 Usage:
-  $0 [all|interfaces|sensors|mapping|bridge|third_party]
+  $0 [all|interfaces|sensors|mapping|third_party]
 EOF
 }
 
@@ -57,7 +57,7 @@ cd "$WS_DIR"
 
 case "$PROFILE" in
   all)
-    base_paths=(src/interfaces src/sensors src/mapping src/bridge src/third_party)
+    base_paths=(src/interfaces src/sensors src/mapping src/third_party)
     ;;
   interfaces)
     base_paths=(src/interfaces)
@@ -66,10 +66,7 @@ case "$PROFILE" in
     base_paths=(src/interfaces src/sensors)
     ;;
   mapping)
-    base_paths=(src/interfaces src/mapping src/bridge src/third_party)
-    ;;
-  bridge)
-    base_paths=(src/interfaces src/bridge)
+    base_paths=(src/interfaces src/mapping src/third_party)
     ;;
   third_party)
     base_paths=(src/third_party)
