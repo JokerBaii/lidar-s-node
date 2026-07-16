@@ -1,0 +1,33 @@
+system_manager_node:
+  ros__parameters:
+    state_topic: /system/state
+    model_input_topic: /model/cloud
+    accumulated_cloud_topic: /model/cloud/accumulated
+    mesh_preview_topic: /model/mesh_preview
+    start_mapping_service: /mapping/start
+    stop_mapping_service: /mapping/stop
+    save_map_service: /mapping/save
+    reset_system_service: /system/reset
+    build_model_action: /model/build
+
+    state_publish_period_sec: 1.0
+    map_directory: data/maps
+    model_output_directory: data/models
+    cache_directory: data/cache
+    default_map_format: pcd
+    default_model_format: ply
+    state_history_limit: 50
+
+    # Denser reconstruction cache. 0.05 m was too sparse, while 0.015 m with
+    # online mesh preview overloaded the live CPU. Use 0.02 m for live capture.
+    reconstruction_voxel_leaf_size_m: 0.02
+    reconstruction_max_voxels: 1200000
+    reconstruction_only_while_mapping: false
+
+    mesh_rebuild_period_sec: 1.0
+    mesh_min_points: 1000
+    mesh_search_radius_m: 0.06
+    mesh_mu: 2.5
+    mesh_max_nearest_neighbors: 60
+    mesh_preview_enabled: false
+    mesh_preview_max_triangles: 50000

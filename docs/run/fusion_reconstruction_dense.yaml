@@ -1,0 +1,29 @@
+cloud_fusion_node:
+  ros__parameters:
+    lidar_cloud_topic: /fusion/cloud
+    camera_cloud_topic: /depth_camera/points
+    output_cloud_topic: /fusion/cloud/fused
+    output_model_cloud_topic: /model/cloud
+    output_frame_id: ""
+
+    # Reconstruction mode: FAST-LIVO publishes the registered RGB LiDAR cloud
+    # on /fusion/cloud, and depth_camera_node publishes RGB-D geometry on
+    # /depth_camera/points. With voxel fusion disabled below, this node passes
+    # through the LiDAR geometry and appends depth geometry when the depth
+    # camera is publishing.
+    enable_camera_fusion: true
+    max_sync_interval_sec: 0.2
+    camera_buffer_size: 5
+    camera_buffer_max_age_sec: 1.0
+    camera_min_range_m: 0.6
+    camera_max_range_m: 8.0
+    camera_range_origin_frame_id: camera_depth_optical_frame
+    enable_camera_geometry_fusion: true
+    publish_model_cloud: true
+    cloud_type: fused_cloud_dense
+
+    fusion_voxel_leaf_size_m: 0.0
+    min_lidar_voxel_points: 1
+    enable_statistical_outlier_removal: false
+
+    statistics_log_period_sec: 5.0

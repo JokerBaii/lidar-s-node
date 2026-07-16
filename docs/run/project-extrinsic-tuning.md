@@ -67,6 +67,15 @@ Depth/RGB camera
 
 ## 3. 启动传感器和项目节点
 
+一键复现 FAST-LIVO + RGB-D 稠密重建：
+
+```bash
+cd /home/jokerbai/code/multi_sensor_mapping_ws
+./docs/run/start_fastlivo_dense_reconstruction.sh
+```
+
+详细说明见 `docs/run/fastlivo-depth-dense-reconstruction.md`。
+
 相机：
 
 ```bash
@@ -249,7 +258,7 @@ RViz 中各层含义：
 - `/livox/points`：原始 Livox，仅用于看外参与目标几何是否对齐。
 - `/depth_camera/points`：深度相机点云，经当前 TF 显示到 `livox_frame`。
 - `/fusion/cloud`：项目 LiDAR PointCloud2 输入；必须来自已在统一坐标系下的前端，例如 FAST-LIVO、bag 或其他配准/定位模块。
-- `/fusion/cloud/fused`：项目融合后的即时点云；当前实测字段为 `x/y/z`。
+- `/fusion/cloud/fused`：项目融合后的即时点云；当前 FAST-LIVO 彩色输入下实测字段为 `x/y/z/rgb`。
 - `/model/cloud/accumulated`：项目累计模型；当前 FAST-LIVO + 相机模式下实测带 `rgb` 字段。
 
 ## 5. 外参采集
@@ -357,11 +366,58 @@ tail -f /tmp/mapping_fastlivo_livo.log | grep -E "\\[VIO\\]|\\[LIO\\]|Raw featur
 /livox/points_fastlivo: 约 4-5 Hz
 /cloud_registered: 约 20 Hz，字段 x/y/z/rgb
 /fusion/cloud: 约 20 Hz，字段 x/y/z/rgb
-/fusion/cloud/fused: 约 20 Hz，字段 x/y/z
+/fusion/cloud/fused: 约 20 Hz，字段 x/y/z/rgb
 /model/cloud/accumulated: 约 0.4-0.9 Hz，字段 x/y/z/rgb，已启动 /mapping/start 后持续增长
 /camera/color/image_raw: 640x480 rgb8
 /rgb_img: 640x480 bgr8
 ```
+
+## 8. 稠密重建模式
+
+如果 RViz 中点云过稀、颜色不明显，使用稠密重建模式。现场问题的根因是 FAST-LIVO 在 `img_en=true` 时原本只发布能投影到当前图像内的点，画面外 LiDAR 点被丢弃，导致 `/cloud_registered` 从原始每帧约 2 万点变成几百到一千多点。当前源码已改为：图像内点使用真实 RGB，图像外点保留为灰度 RGB，不再丢几何。
+
+稠密模式参数：
+
+- `docs/run/fastlivo_mid360_livo.yaml`：`publish.pub_scan_num: 3`，多帧打包降低发布压力。
+- `docs/run/fusion_reconstruction_dense.yaml`：融合层不再做体素降采样和 SOR。
+- `docs/run/system_reconstruction_dense.yaml`：系统累计用 2cm 体素，关闭在线 mesh preview。
+- `docs/run/dense_rgb_accumulator.py`：独立稠密 RGB 累计器，发布 `/model/cloud/accumulated_dense`。
+
+启动命令：
+
+```bash
+python3 /workspace/multi_sensor_mapping_ws/docs/run/dense_rgb_accumulator.py \
+  --input-topic /fusion/cloud/fused \
+  --output-topic /model/cloud/accumulated_dense \
+  --voxel-size 0.02 \
+  --max-voxels 1200000 \
+  --publish-period 1.0
+```
+
+项目链路启动时加上稠密参数：
+
+```bash
+ros2 launch mapping_runtime_pkg mapping.launch.py \
+  launch_livox:=true \
+  launch_fastlivo:=true \
+  launch_depth_camera:=false \
+  fastlivo_use_rviz:=false \
+  fastlivo_params_file:=/workspace/multi_sensor_mapping_ws/docs/run/fastlivo_mid360_livo.yaml \
+  fastlivo_camera_params_file:=/workspace/multi_sensor_mapping_ws/docs/run/fastlivo_astra_color.yaml \
+  bridge_params_file:=/workspace/multi_sensor_mapping_ws/docs/run/fastlivo_bridge_live.yaml \
+  fusion_params_file:=/workspace/multi_sensor_mapping_ws/docs/run/fusion_reconstruction_dense.yaml \
+  system_params_file:=/workspace/multi_sensor_mapping_ws/docs/run/system_reconstruction_dense.yaml
+```
+
+RViz 当前默认显示 `/model/cloud/accumulated_dense`。验证：
+
+```bash
+ros2 topic info /model/cloud/accumulated_dense
+ros2 topic echo /model/cloud/accumulated_dense --once --field width
+tail -f /tmp/dense_rgb_accumulator.log
+```
+
+深度融合现在走 `/depth_camera/points -> /fusion/cloud/fused -> /model/cloud/accumulated_dense`。如果 `/camera/depth/image_raw` 没有发布，最终模型会退化为 FAST-LIVO 彩色 LiDAR 累积；恢复 `2bc5:060f` 深度子设备并重新运行一键脚本后，RGB-D 深度几何会自动进入最终模型。
 
 如果 `/fusion/cloud/fused` 没有数据，先确认 `/fusion/cloud` 是否有 LiDAR PointCloud2 输入；这一步和 FAST-LIVO 无强绑定。当前推荐模式下 `/fusion/cloud` 应来自 FAST-LIVO 的 `/cloud_registered`，不要用原始 Livox 点直接替代。
 

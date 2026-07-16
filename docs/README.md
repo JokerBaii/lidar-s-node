@@ -6,6 +6,7 @@
 
 - [本地主链路部署](run/local-pipeline.md)：默认验收入口，覆盖 `/cloud_registered -> /model/mesh_preview` 主路径。
 - [雷达点云命令手册](run/lidar-commands.md)：MID360、FAST-LIVO2、录包、回放、RViz 和排障命令。
+- [FAST-LIVO + RGB-D 稠密重建一键复现](run/fastlivo-depth-dense-reconstruction.md)：现场一键脚本、深度图融合、RViz 和 USB 排障。
 
 ## 开发
 
